@@ -1,0 +1,21 @@
+{
+  "name": "invisible-example-telegram-bot",
+  "private": true,
+  "type": "module",
+  "description": "Telegram bot that sends private SOL transfers with @invisible-labs/sdk.",
+  "engines": {
+    "node": ">=22.21"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/bot.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@invisible-labs/sdk": "latest",
+    "grammy": "1.48.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
+  }
+}

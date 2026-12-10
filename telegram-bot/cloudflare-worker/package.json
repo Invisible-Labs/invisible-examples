@@ -1,0 +1,20 @@
+{
+  "name": "invisible-example-telegram-bot-worker",
+  "private": true,
+  "type": "module",
+  "description": "Telegram bot on Cloudflare Workers (webhook + Durable Object) that sends private SOL transfers with @invisible-labs/sdk.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "typecheck": "wrangler types && tsc --noEmit"
+  },
+  "dependencies": {
+    "@invisible-labs/sdk": "latest",
+    "grammy": "1.48.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "wrangler": "4.172.1"
+  }
+}

@@ -1,0 +1,473 @@
+// Telegram bot on Cloudflare Workers that sends private SOL transfers with the Invisible SDK.
+//
+//   /send <amount SOL> <destination> [instant|1h|24h|7d]   open a transfer
+//   /status                                                 transfers of this chat
+//   /refund [transferId]                                    refund before the payout starts
+//
+// Telegram calls the Worker (webhook). The Worker hands every update to ONE Durable Object, which
+// keeps the SDK client, the transfer records (encrypted, in its own storage) and an alarm. While a
+// transfer is open, the alarm fires every ALARM_INTERVAL_MS: it restarts watching after the object
+// was evicted or restarted, so no permanent process is needed. A transfer belongs to the private
+// chat that created it. On mainnet these are real SOL.
+import "./frostWasm.js"; // first: lets the SDK load its FROST wasm on Workers
+import { DurableObject } from "cloudflare:workers";
+import { Bot, webhookCallback, type Context } from "grammy";
+import { normalizeError } from "@invisible-labs/sdk";
+import {
+  connect,
+  createTransfer,
+  listTransfers,
+  MAX_ENTRY_AMOUNT_LAMPORTS,
+  MIN_ENTRY_AMOUNT_LAMPORTS,
+  refundTransfer,
+  removeTransfer,
+  waitForTransfer,
+  type Network,
+  type PayoutWindow,
+  type TransferClient,
+  type TransferRecord,
+  type TransferResult,
+} from "@invisible-labs/sdk/transfer";
+import { durableObjectStorage, STORAGE_KEY_BYTES } from "./doStorage.js";
+
+const WEBHOOK_PATH = "/telegram";
+const SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
+const BOT_OBJECT_NAME = "bot";
+const PRIVATE_CHAT = "private";
+const LAMPORTS_PER_SOL = 1_000_000_000n;
+const SOL_DECIMALS = 9;
+const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
+const NETWORKS = ["mainnet", "devnet"] as const satisfies readonly Network[];
+const APP_NAMESPACE = "telegram-bot-worker.invisible-examples";
+const MIN_USER_ID_SECRET_BYTES = 32;
+/** A public demo bot: at most this many open transfers per chat (created or being created). */
+const MAX_OPEN_TRANSFERS_PER_CHAT = 2;
+/** /status lists at most this many transfers, newest first. */
+const MAX_STATUS_LINES = 10;
+const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
+const MS_PER_DAY = 24 * MS_PER_HOUR;
+/** While a transfer is open, wake up this often to restart watching after an eviction. */
+const ALARM_INTERVAL_MS = 30_000;
+/** Delay before watching a transfer again after waitForTransfer rejected (attestation, network). */
+const REWATCH_DELAY_MS = 15_000;
+/**
+ * A transfer still without outcome this long after its last deadline (deposit, or payout once
+ * known) is no longer watched nor counted against the chat limit. /status still shows it.
+ */
+const STALE_AFTER_MS = MS_PER_DAY;
+/** Ended transfers are removed from storage this long after creation. */
+const ENDED_RETENTION_MS = 7 * MS_PER_DAY;
+/** Give up an outcome message after this many refused sends (bot blocked, chat deleted). */
+const MAX_REPORT_ATTEMPTS = 20;
+// Plain (not secret) storage entries about the messages of one transfer.
+const DEPOSIT_SENT_PREFIX = "notified:deposit:";
+const OUTCOME_PREFIX = "notified:outcome:";
+const REPORT_ATTEMPTS_PREFIX = "notified:attempts:";
+type OutcomeNotice = "sent" | "abandoned";
+
+async function sameSecret(received: string, expected: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all(
+    [received, expected].map((value) => crypto.subtle.digest("SHA-256", encoder.encode(value))),
+  );
+  return crypto.subtle.timingSafeEqual(a!, b!);
+}
+
+// The Worker: accept Telegram webhooks on WEBHOOK_PATH, check the secret, forward to the object.
+export default {
+  async fetch(request, env): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method !== "POST" || url.pathname !== WEBHOOK_PATH) return new Response("Not found", { status: 404 });
+    // Checked here too, so anonymous requests never reach (or wake) the Durable Object.
+    if (!(await sameSecret(request.headers.get(SECRET_HEADER) ?? "", env.TELEGRAM_WEBHOOK_SECRET))) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+    return env.BOT.get(env.BOT.idFromName(BOT_OBJECT_NAME)).fetch(request);
+  },
+} satisfies ExportedHandler<Env>;
+
+/** "1.5" -> 1_500_000_000, without floating point. Returns null for anything else. */
+function solToLamports(text: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,9}))?$/.exec(text);
+  if (!match) return null;
+  const fraction = (match[2] ?? "").padEnd(SOL_DECIMALS, "0");
+  return Number(BigInt(match[1]!) * LAMPORTS_PER_SOL + BigInt(fraction));
+}
+
+function formatSol(lamports: number): string {
+  const whole = BigInt(lamports) / LAMPORTS_PER_SOL;
+  const fraction = (BigInt(lamports) % LAMPORTS_PER_SOL).toString().padStart(SOL_DECIMALS, "0");
+  const trimmed = fraction.replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : `${whole}`;
+}
+
+/** Text from outside (errors) inside an HTML message. */
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function outcomeText(result: TransferResult): string {
+  switch (result.outcome) {
+    case "paid":
+      return `✅ Paid: ${formatSol(result.paidLamports)} SOL received by the destination.`;
+    case "refunded":
+      return `↩️ Refunded: ${formatSol(result.refundedLamports)} SOL returned to the sending wallet.`;
+    case "expired":
+      return "⌛ Expired: no deposit of the exact amount arrived in time. Nothing was paid out; a deposit of another amount, or a late one, is not credited.";
+    case "failed":
+      return "❌ Failed: the transfer ended without payout or refund. Contact support with its id.";
+  }
+}
+
+function base64ToBytes(text: string): Uint8Array {
+  return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+}
+
+/** No outcome long after its last known deadline: stop spending alarms on it. */
+function isStale({ transfer, last, result }: TransferRecord, nowMs: number): boolean {
+  if (result) return false;
+  const lastDeadlineMs = Math.max(transfer.depositExpiresAtMs, last?.payoutDeadlineMs ?? 0);
+  return nowMs > lastDeadlineMs + STALE_AFTER_MS;
+}
+
+export class TelegramBot extends DurableObject<Env> {
+  private readonly network: Network;
+  private readonly bot: Bot;
+  private readonly handleWebhook: (request: Request) => Promise<Response>;
+  private clientPromise: Promise<TransferClient> | null = null;
+  /** Transfers watched by this instance. Lost on eviction; the alarm restarts them. */
+  private readonly watching = new Set<string>();
+  /** Transfers being created, per chat, so quick repeated /send cannot pass the chat limit. */
+  private readonly creating = new Map<string, number>();
+  /** Messages of one transfer go out one after the other (deposit before outcome). */
+  private readonly messageQueues = new Map<string, Promise<unknown>>();
+  private resumed = false;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    const network = NETWORKS.find((name) => name === env.INVISIBLE_NETWORK);
+    if (!network) throw new Error(`INVISIBLE_NETWORK must be one of: ${NETWORKS.join(", ")}`);
+    this.network = network;
+    this.bot = new Bot(env.TELEGRAM_BOT_TOKEN, {
+      // Optional: another Bot API server (a self-hosted one, or a local fake in tests).
+      client: env.TELEGRAM_API_ROOT ? { apiRoot: env.TELEGRAM_API_ROOT } : {},
+    });
+    this.registerCommands();
+    this.handleWebhook = webhookCallback(this.bot, "cloudflare-mod", {
+      secretToken: env.TELEGRAM_WEBHOOK_SECRET,
+      // A slow handler (a cold connect, a refund) still answers Telegram in time; otherwise
+      // Telegram would deliver the same update again. The handler goes on in this object.
+      onTimeout: "return",
+    });
+  }
+
+  /** One SDK client per Durable Object instance. A failed connect is retried on the next use. */
+  private client(): Promise<TransferClient> {
+    this.clientPromise ??= (async () => {
+      const storageKey = base64ToBytes(this.env.STORAGE_KEY);
+      if (storageKey.byteLength !== STORAGE_KEY_BYTES) throw new Error(`STORAGE_KEY must be ${STORAGE_KEY_BYTES} bytes in base64`);
+      if (new TextEncoder().encode(this.env.USER_ID_SECRET).byteLength < MIN_USER_ID_SECRET_BYTES) {
+        throw new Error(`USER_ID_SECRET must be at least ${MIN_USER_ID_SECRET_BYTES} bytes`);
+      }
+      const client = await connect({
+        network: this.network,
+        // Persistence is off by default. Turn it on, in this Durable Object's storage encrypted
+        // with STORAGE_KEY, so a restart or an eviction loses nothing.
+        clientPersistence: true,
+        storage: await durableObjectStorage(this.ctx.storage, storageKey),
+        // Hashes each Telegram user id locally, so a user's own deposits never pay that user.
+        appNamespace: APP_NAMESPACE,
+        userIdSecret: this.env.USER_ID_SECRET,
+      });
+      if (!client.durableStorage) throw new Error("transfer records would live in memory only");
+      return client;
+    })();
+    this.clientPromise.catch(() => {
+      this.clientPromise = null;
+    });
+    return this.clientPromise;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    if (!this.resumed) {
+      // First request after a start: pick up open transfers without waiting for the alarm.
+      this.resumed = true;
+      void this.resume().catch((error) => {
+        this.resumed = false;
+        console.error("resume:", normalizeError(error));
+      });
+    }
+    return this.handleWebhook(request);
+  }
+
+  /** Restarts watching after an eviction, retries missed outcome messages, re-arms while needed. */
+  async alarm(): Promise<void> {
+    try {
+      await this.resume();
+    } catch (error) {
+      console.error("alarm:", normalizeError(error));
+      await this.ctx.storage.setAlarm(Date.now() + ALARM_INTERVAL_MS);
+    }
+  }
+
+  private async resume(): Promise<void> {
+    const client = await this.client();
+    const nowMs = Date.now();
+    let pending = 0;
+    for (const record of await listTransfers(client)) {
+      const { transferId, metadata, createdAtMs } = record.transfer;
+      const chatId = metadata.chatId;
+      if (!chatId) continue;
+      if (record.result) {
+        const notice = await this.ctx.storage.get<OutcomeNotice>(OUTCOME_PREFIX + transferId);
+        if (notice === undefined) {
+          // The SDK stored an outcome, but its message was refused or never sent.
+          if (!(await this.report(transferId, chatId, record.result))) pending += 1;
+        } else if (nowMs > createdAtMs + ENDED_RETENTION_MS) {
+          await removeTransfer(client, transferId);
+          await this.ctx.storage.delete([DEPOSIT_SENT_PREFIX + transferId, OUTCOME_PREFIX + transferId]);
+        }
+        continue;
+      }
+      if (isStale(record, nowMs)) continue;
+      pending += 1;
+      this.watch(record);
+    }
+    if (pending > 0) await this.armAlarm();
+  }
+
+  private async armAlarm(): Promise<void> {
+    const next = Date.now() + ALARM_INTERVAL_MS;
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > next) await this.ctx.storage.setAlarm(next);
+    // An alarm already due sooner is kept; alarm() re-arms after each run.
+  }
+
+  private async say(chatId: string, text: string): Promise<boolean> {
+    try {
+      await this.bot.api.sendMessage(chatId, text, { parse_mode: "HTML" });
+      return true;
+    } catch (error) {
+      console.error(`could not message chat ${chatId}:`, normalizeError(error));
+      return false;
+    }
+  }
+
+  /** Runs `task` after the previous message task of the same transfer. */
+  private inOrder<T>(transferId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.messageQueues.get(transferId) ?? Promise.resolve();
+    const next = previous.then(task, task);
+    this.messageQueues.set(transferId, next);
+    void next.finally(() => {
+      if (this.messageQueues.get(transferId) === next) this.messageQueues.delete(transferId);
+    });
+    return next;
+  }
+
+  /** Sends the outcome once. Returns false while it is still to be sent. */
+  private report(transferId: string, chatId: string, result: TransferResult): Promise<boolean> {
+    return this.inOrder(transferId, async () => {
+      if ((await this.ctx.storage.get<OutcomeNotice>(OUTCOME_PREFIX + transferId)) !== undefined) return true;
+      if (await this.say(chatId, `${outcomeText(result)}\nTransfer <code>${transferId}</code>`)) {
+        await this.ctx.storage.put(OUTCOME_PREFIX + transferId, "sent" satisfies OutcomeNotice);
+        await this.ctx.storage.delete(REPORT_ATTEMPTS_PREFIX + transferId);
+        return true;
+      }
+      const attempts = ((await this.ctx.storage.get<number>(REPORT_ATTEMPTS_PREFIX + transferId)) ?? 0) + 1;
+      if (attempts < MAX_REPORT_ATTEMPTS) {
+        await this.ctx.storage.put(REPORT_ATTEMPTS_PREFIX + transferId, attempts);
+        return false;
+      }
+      await this.ctx.storage.put(OUTCOME_PREFIX + transferId, "abandoned" satisfies OutcomeNotice);
+      await this.ctx.storage.delete(REPORT_ATTEMPTS_PREFIX + transferId);
+      return true;
+    });
+  }
+
+  private reportDeposit(transferId: string, chatId: string): Promise<void> {
+    return this.inOrder(transferId, async () => {
+      const [deposit, outcome] = await Promise.all([
+        this.ctx.storage.get(DEPOSIT_SENT_PREFIX + transferId),
+        this.ctx.storage.get(OUTCOME_PREFIX + transferId),
+      ]);
+      if (deposit !== undefined || outcome !== undefined) return;
+      if (await this.say(chatId, `💸 Deposit received for <code>${transferId}</code>.`)) {
+        await this.ctx.storage.put(DEPOSIT_SENT_PREFIX + transferId, true);
+      }
+    });
+  }
+
+  /** Follows one transfer to its outcome in the background. At most one watcher per transfer. */
+  private watch(record: TransferRecord): void {
+    const { transferId, metadata } = record.transfer;
+    const chatId = metadata.chatId!;
+    if (this.watching.has(transferId)) return;
+    this.watching.add(transferId);
+    const run = async () => {
+      const client = await this.client();
+      let latest = record;
+      while (!isStale(latest, Date.now())) {
+        try {
+          const result = await waitForTransfer(client, transferId, {
+            onUpdate: (update) => {
+              latest = { ...latest, last: update };
+              if (update.phase === "processing") void this.reportDeposit(transferId, chatId);
+            },
+          });
+          await this.report(transferId, chatId, result);
+          return;
+        } catch (error) {
+          // The transfer goes on without us; watch it again a bit later.
+          console.error(`watch ${transferId}:`, normalizeError(error));
+          await new Promise((resolve) => setTimeout(resolve, REWATCH_DELAY_MS));
+        }
+      }
+    };
+    // Not awaited: a watcher runs for minutes. The open coordinator socket keeps the object in
+    // memory; if it is evicted anyway, the alarm starts a new watcher from the stored record.
+    void run()
+      .catch((error) => console.error(`watch ${transferId}:`, normalizeError(error)))
+      .finally(() => this.watching.delete(transferId));
+  }
+
+  private async chatTransfers(chatId: string): Promise<readonly TransferRecord[]> {
+    const records = await listTransfers(await this.client());
+    return records.filter((record) => record.transfer.metadata.chatId === chatId);
+  }
+
+  /** Open transfers of a chat that still count: not ended, not stale. */
+  private async openTransfers(chatId: string): Promise<readonly TransferRecord[]> {
+    const nowMs = Date.now();
+    return (await this.chatTransfers(chatId)).filter((record) => !record.result && !isStale(record, nowMs));
+  }
+
+  private registerCommands(): void {
+    const bot = this.bot;
+    const allowedUsers = new Set(this.env.ALLOWED_USER_IDS.split(",").filter(Boolean));
+    // Private chats only: in a group, every member would see the Recovery Code and could refund.
+    bot.use((ctx, next) => (ctx.chat?.type === PRIVATE_CHAT ? next() : undefined));
+    bot.use((ctx, next) => (allowedUsers.size === 0 || allowedUsers.has(String(ctx.from?.id)) ? next() : undefined));
+
+    bot.command("start", (ctx) =>
+      ctx.reply(
+        `Send SOL privately${
+          this.network === "mainnet" ? ` (real SOL, ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} SOL minimum)` : " (Devnet)"
+        }.\n/send <amount SOL> <destination> [instant|1h|24h|7d]\n/status, /refund [transferId]`,
+      ),
+    );
+
+    bot.command("send", async (ctx) => {
+      const [amountText = "", destination = "", windowText = "instant"] = ctx.match.split(/\s+/);
+      const amountLamports = solToLamports(amountText);
+      const payoutWindow = PAYOUT_WINDOWS.find((window) => window === windowText);
+      if (amountLamports === null || !destination || !payoutWindow) {
+        return ctx.reply("Usage: /send <amount SOL> <destination> [instant|1h|24h|7d]");
+      }
+      if (amountLamports < MIN_ENTRY_AMOUNT_LAMPORTS || amountLamports > MAX_ENTRY_AMOUNT_LAMPORTS) {
+        const range = `${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${formatSol(MAX_ENTRY_AMOUNT_LAMPORTS)}`;
+        return ctx.reply(`Amount must be ${range} SOL.`);
+      }
+      const chatId = String(ctx.chat.id);
+      // Reserve the slot before the first await, so concurrent /send see it.
+      const creating = this.creating.get(chatId) ?? 0;
+      this.creating.set(chatId, creating + 1);
+      const release = () => {
+        const left = (this.creating.get(chatId) ?? 1) - 1;
+        if (left > 0) this.creating.set(chatId, left);
+        else this.creating.delete(chatId);
+      };
+      try {
+        if ((await this.openTransfers(chatId)).length + creating >= MAX_OPEN_TRANSFERS_PER_CHAT) {
+          release();
+          return ctx.reply(`This chat already has ${MAX_OPEN_TRANSFERS_PER_CHAT} open transfers. Wait for one to end.`);
+        }
+        await this.armAlarm();
+      } catch (error) {
+        release();
+        throw error;
+      }
+      // Answer the webhook now: creation can retry for a few seconds.
+      void this.openTransfer(ctx, chatId, amountLamports, destination, payoutWindow).finally(release);
+    });
+
+    bot.command("status", async (ctx) => {
+      const records = [...(await this.chatTransfers(String(ctx.chat.id)))].sort(
+        (a, b) => b.transfer.createdAtMs - a.transfer.createdAtMs,
+      );
+      if (records.length === 0) return ctx.reply("No transfer in this chat.");
+      const nowMs = Date.now();
+      const lines = records.slice(0, MAX_STATUS_LINES).map((record) => {
+        const { transfer, last, result } = record;
+        const state = result?.outcome ?? (isStale(record, nowMs) ? "unknown" : (last?.phase ?? "awaiting_deposit"));
+        const refundable = !result && last?.refundable ? " (refundable)" : "";
+        return `<code>${transfer.transferId}</code> ${formatSol(transfer.amountLamports)} SOL ${transfer.payoutWindow}: ${state}${refundable}`;
+      });
+      if (records.length > MAX_STATUS_LINES) lines.push(`and ${records.length - MAX_STATUS_LINES} older`);
+      return ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+    });
+
+    bot.command("refund", async (ctx) => {
+      const open = await this.openTransfers(String(ctx.chat.id));
+      const wanted = ctx.match.trim();
+      const record = wanted
+        ? open.find(({ transfer }) => transfer.transferId === wanted)
+        : open.length === 1
+          ? open[0]
+          : undefined;
+      if (!record) return ctx.reply("Usage: /refund <transferId> (one of this chat's open transfers)");
+      try {
+        const accepted = await refundTransfer(await this.client(), record.transfer.transferId);
+        return ctx.reply(`Refund of ${formatSol(accepted.amountLamports)} SOL accepted, in progress.`);
+      } catch (error) {
+        return ctx.reply(`Refund refused: ${normalizeError(error)}`);
+      }
+    });
+
+    bot.catch(({ error, ctx }) => {
+      console.error(`update ${ctx.update.update_id}:`, normalizeError(error));
+      void ctx.reply("Something went wrong, please try again.").catch(() => {});
+    });
+  }
+
+  private async openTransfer(
+    ctx: Context,
+    chatId: string,
+    amountLamports: number,
+    destination: string,
+    payoutWindow: PayoutWindow,
+  ): Promise<void> {
+    try {
+      const transfer = await createTransfer(await this.client(), {
+        amountLamports,
+        destination,
+        payoutWindow,
+        userId: String(ctx.from?.id ?? chatId),
+        metadata: { chatId }, // stays in this object's encrypted storage, never sent
+      });
+      const minutesLeft = Math.floor((transfer.depositExpiresAtMs - Date.now()) / MS_PER_MINUTE);
+      await this.say(
+        chatId,
+        `Send exactly <code>${formatSol(transfer.amountLamports)}</code> SOL to\n` +
+          `<code>${transfer.depositAddress}</code>\n` +
+          `before ${new Date(transfer.depositExpiresAtMs).toISOString()} (${minutesLeft} min).\n` +
+          "Any other amount, or a late deposit, is not credited.\n" +
+          "Send from a wallet you control: a refund goes back to it.\n" +
+          `Transfer <code>${transfer.transferId}</code>`,
+      );
+      // Shown once, in its own message. Never logged, never stored in clear.
+      await this.say(
+        chatId,
+        `🔑 Recovery Code for <code>${transfer.transferId}</code>:\n<code>${transfer.recoveryCode}</code>\n` +
+          "Keep it. If this bot loses its data, paste it in the Invisible app to refund your deposit " +
+          "to the sending wallet (possible until the payout starts).",
+      );
+      const [record] = (await listTransfers(await this.client())).filter(
+        (stored) => stored.transfer.transferId === transfer.transferId,
+      );
+      if (record) this.watch(record);
+    } catch (error) {
+      await this.say(chatId, `Could not create the transfer: ${escapeHtml(normalizeError(error))}`);
+    }
+  }
+}

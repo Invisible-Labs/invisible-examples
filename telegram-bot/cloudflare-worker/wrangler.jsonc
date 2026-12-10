@@ -1,0 +1,29 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "invisible-demo-telegram-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  // Copies the FROST wasm out of the installed SDK before each `wrangler dev` / `wrangler deploy`
+  // (Workers only run wasm compiled at upload time, see src/frostWasm.ts).
+  "build": { "command": "node scripts/extract-frost-wasm.mjs" },
+  // One Durable Object (SQLite storage, available on the Workers Free plan) holds the SDK client,
+  // the encrypted transfer records and the alarm that resumes watching after an eviction.
+  "durable_objects": {
+    "bindings": [{ "name": "BOT", "class_name": "TelegramBot" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelegramBot"] }],
+  "vars": {
+    // "mainnet" (real SOL, needs @invisible-labs/sdk@latest) or "devnet" (@invisible-labs/sdk@devnet).
+    "INVISIBLE_NETWORK": "mainnet",
+    // Optional: comma-separated Telegram user ids allowed to use the bot. Empty: everyone.
+    "ALLOWED_USER_IDS": "",
+    // Optional: another Bot API server. Empty: https://api.telegram.org.
+    "TELEGRAM_API_ROOT": ""
+  },
+  // Set with `wrangler secret put <NAME>` (or .dev.vars locally). Never in this file.
+  "secrets": {
+    "required": ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "STORAGE_KEY", "USER_ID_SECRET"]
+  },
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}

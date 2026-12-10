@@ -1,0 +1,17 @@
+:root { font-family: system-ui, sans-serif; color: #0b0b0f; background: #f6f6f8; }
+main { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+form, article, section { background: #fff; border: 1px solid #e3e3e8; border-radius: 12px; padding: 1rem; margin: 1rem 0; display: grid; gap: 0.6rem; }
+label { display: grid; gap: 0.25rem; font-size: 0.9rem; }
+input, select, button { font: inherit; padding: 0.5rem; border-radius: 8px; border: 1px solid #c9c9d1; }
+button { background: #0b0b0f; color: #fff; cursor: pointer; }
+button:disabled { opacity: 0.6; }
+code { word-break: break-all; font-size: 0.85em; }
+.muted { color: #6b6b76; font-size: 0.9rem; }
+.error { color: #b42318; }
+.outcome[data-outcome="paid"], .outcome[data-outcome="refunded"] { color: #067647; }
+.pay { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.qr { background: #fff; border-radius: 8px; image-rendering: pixelated; }
+.closed { color: #b54708; }
+.recovery { border: 1px dashed #c9c9d1; border-radius: 8px; padding: 0.75rem; display: grid; gap: 0.5rem; }
+.recovery-code { user-select: all; }
+.row { display: flex; gap: 0.5rem; }

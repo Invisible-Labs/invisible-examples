@@ -1,0 +1,264 @@
+// Telegram bot that sends private SOL transfers with the Invisible SDK.
+//
+//   /send <amount SOL> <destination> [instant|1h|24h|7d]   open a transfer
+//   /status                                                 transfers of this chat
+//   /refund [transferId]                                    refund before the payout starts
+//
+// Transfer records (with their Recovery Code) live in an encrypted folder, so a restart
+// resumes every open transfer. A transfer belongs to the chat that created it.
+// On mainnet these are real SOL.
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Bot } from "grammy";
+import { normalizeError } from "@invisible-labs/sdk";
+import { fileStorage } from "@invisible-labs/sdk/node";
+import {
+  connect,
+  close,
+  createTransfer,
+  listTransfers,
+  MAX_ENTRY_AMOUNT_LAMPORTS,
+  MIN_ENTRY_AMOUNT_LAMPORTS,
+  refundTransfer,
+  waitForTransfer,
+  type Network,
+  type PayoutWindow,
+  type TransferRecord,
+  type TransferResult,
+} from "@invisible-labs/sdk/transfer";
+
+const LAMPORTS_PER_SOL = 1_000_000_000n;
+const SOL_DECIMALS = 9;
+const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
+const NETWORKS = ["mainnet", "devnet"] as const satisfies readonly Network[];
+const APP_NAMESPACE = "telegram-bot.invisible-examples";
+const SECRET_BYTES = 32;
+/** Delay before watching a transfer again after waitForTransfer rejected (attestation, network). */
+const REWATCH_DELAY_MS = 30_000;
+const MS_PER_MINUTE = 60_000;
+
+// Every setting comes from the environment (a .env file is optional, see package.json "start").
+const env = process.env;
+function fail(message: string): never {
+  console.error(`Configuration error: ${message}`);
+  process.exit(1);
+}
+const token = env.TELEGRAM_BOT_TOKEN || fail("set TELEGRAM_BOT_TOKEN (see README: BotFather)");
+const network =
+  NETWORKS.find((name) => name === (env.INVISIBLE_NETWORK || "mainnet")) ??
+  fail(`INVISIBLE_NETWORK must be one of: ${NETWORKS.join(", ")}`);
+const dataDir = env.DATA_DIR || "./data";
+const demoMode = env.DEMO_MODE === "true";
+/** Optional allow list of Telegram user ids, comma separated. Empty: everyone may use the bot. */
+const allowedUsers = new Set((env.ALLOWED_USER_IDS ?? "").split(",").filter(Boolean));
+
+/**
+ * STORAGE_KEY encrypts the transfer records (with their Recovery Codes) on disk; USER_ID_SECRET keys
+ * the hash of Telegram user ids. Both must come from a secret store, outside DATA_DIR, and never
+ * change. Only DEMO_MODE=true generates them into DATA_DIR, so a quick test needs a token only.
+ */
+function loadSecrets(): { storageKey: Buffer; userIdSecret: string } {
+  if (env.STORAGE_KEY && env.USER_ID_SECRET) {
+    return { storageKey: Buffer.from(env.STORAGE_KEY, "base64"), userIdSecret: env.USER_ID_SECRET };
+  }
+  if (!demoMode) fail("set STORAGE_KEY and USER_ID_SECRET (or DEMO_MODE=true for a quick test)");
+  console.warn("DEMO_MODE: secrets generated in DATA_DIR. Do not use this for real users.");
+  const file = join(dataDir, "demo-secrets.json");
+  if (!existsSync(file)) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const fresh = {
+      storageKey: randomBytes(SECRET_BYTES).toString("base64"),
+      userIdSecret: randomBytes(SECRET_BYTES).toString("base64"),
+    };
+    writeFileSync(file, JSON.stringify(fresh), { mode: 0o600, flag: "wx" });
+  }
+  const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+  return { storageKey: Buffer.from(saved.storageKey!, "base64"), userIdSecret: saved.userIdSecret! };
+}
+const secrets = loadSecrets();
+if (secrets.storageKey.length !== SECRET_BYTES) fail(`STORAGE_KEY must be ${SECRET_BYTES} bytes in base64`);
+
+const client = await connect({
+  network,
+  // Persistence is off by default. Turn it on so encrypted records survive restarts:
+  // a crash after the deposit loses nothing.
+  clientPersistence: true,
+  storage: fileStorage(join(dataDir, "transfers"), { encryptionKey: secrets.storageKey }),
+  // Hashes each Telegram user id locally, so a user's own deposits never pay that user.
+  appNamespace: APP_NAMESPACE,
+  userIdSecret: secrets.userIdSecret,
+  ...(env.INVISIBLE_COORDINATOR_URL && { coordinatorUrl: env.INVISIBLE_COORDINATOR_URL }),
+});
+if (!client.durableStorage) fail("transfer records would live in memory only; check DATA_DIR");
+
+const bot = new Bot(token, {
+  // Optional: a self-hosted Bot API server (https://github.com/tdlib/telegram-bot-api).
+  client: env.TELEGRAM_API_BASE_URL ? { apiRoot: env.TELEGRAM_API_BASE_URL } : {},
+});
+
+// Optional allow list: ignore everyone else.
+bot.use((ctx, next) =>
+  allowedUsers.size === 0 || allowedUsers.has(String(ctx.from?.id)) ? next() : undefined,
+);
+
+/** "1.5" -> 1_500_000_000n, without floating point. Returns null for anything else. */
+function solToLamports(text: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,9}))?$/.exec(text);
+  if (!match) return null;
+  const fraction = (match[2] ?? "").padEnd(SOL_DECIMALS, "0");
+  return Number(BigInt(match[1]!) * LAMPORTS_PER_SOL + BigInt(fraction));
+}
+
+function formatSol(lamports: number): string {
+  const whole = BigInt(lamports) / LAMPORTS_PER_SOL;
+  const fraction = (BigInt(lamports) % LAMPORTS_PER_SOL).toString().padStart(SOL_DECIMALS, "0");
+  const trimmed = fraction.replace(/0+$/, "");
+  return trimmed ? `${whole}.${trimmed}` : `${whole}`;
+}
+
+function outcomeText(result: TransferResult): string {
+  switch (result.outcome) {
+    case "paid":
+      return `✅ Paid: ${formatSol(result.paidLamports)} SOL received by the destination.`;
+    case "refunded":
+      return `↩️ Refunded: ${formatSol(result.refundedLamports)} SOL returned to the sending wallet.`;
+    case "expired":
+      return "⌛ Expired: no deposit of the exact amount arrived in time. Nothing was paid out; a deposit of another amount, or a late one, is not credited.";
+    case "failed":
+      return "❌ Failed: the transfer ended without payout or refund. Contact support with its id.";
+  }
+}
+
+const say = (chatId: string, text: string) =>
+  bot.api.sendMessage(chatId, text, { parse_mode: "HTML" }).catch((error) => {
+    console.error(`could not message chat ${chatId}:`, normalizeError(error));
+  });
+
+/** Follows one transfer to its outcome and reports to its chat. Never throws. */
+async function watch(transferId: string, chatId: string): Promise<void> {
+  let phase: string | null = null;
+  for (;;) {
+    try {
+      const result = await waitForTransfer(client, transferId, {
+        onUpdate(update) {
+          if (update.phase === "processing" && phase !== "processing") {
+            void say(chatId, `💸 Deposit received for <code>${transferId}</code>.`);
+          }
+          phase = update.phase;
+        },
+      });
+      await say(chatId, `${outcomeText(result)}\nTransfer <code>${transferId}</code>`);
+      return;
+    } catch (error) {
+      // The transfer goes on without us; watch it again a bit later.
+      console.error(`watch ${transferId}:`, normalizeError(error));
+      await new Promise((resolve) => setTimeout(resolve, REWATCH_DELAY_MS));
+    }
+  }
+}
+
+async function chatTransfers(chatId: string, active?: boolean): Promise<TransferRecord[]> {
+  const records = await listTransfers(client, active === undefined ? {} : { active });
+  return records.filter((record) => record.transfer.metadata.chatId === chatId);
+}
+
+bot.command("start", (ctx) =>
+  ctx.reply(
+    `Send SOL privately${network === "mainnet" ? " (real SOL, 1.5 SOL minimum)" : " (Devnet)"}.\n` +
+      "/send <amount SOL> <destination> [instant|1h|24h|7d]\n" +
+      "/status, /refund [transferId]",
+  ),
+);
+
+bot.command("send", async (ctx) => {
+  const [amountText = "", destination = "", windowText = "instant"] = ctx.match.split(/\s+/);
+  const amountLamports = solToLamports(amountText);
+  const payoutWindow = PAYOUT_WINDOWS.find((window) => window === windowText);
+  if (amountLamports === null || !destination || !payoutWindow) {
+    return ctx.reply("Usage: /send <amount SOL> <destination> [instant|1h|24h|7d]");
+  }
+  if (amountLamports < MIN_ENTRY_AMOUNT_LAMPORTS || amountLamports > MAX_ENTRY_AMOUNT_LAMPORTS) {
+    const range = `${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${formatSol(MAX_ENTRY_AMOUNT_LAMPORTS)}`;
+    return ctx.reply(`Amount must be ${range} SOL.`);
+  }
+  const chatId = String(ctx.chat.id);
+  // Not awaited: creation can retry for a few seconds and must not block other chats.
+  void (async () => {
+    try {
+      const transfer = await createTransfer(client, {
+        amountLamports,
+        destination,
+        payoutWindow,
+        userId: String(ctx.from?.id ?? chatId),
+        metadata: { chatId }, // stays in local storage, never sent
+      });
+      const minutesLeft = Math.floor((transfer.depositExpiresAtMs - Date.now()) / MS_PER_MINUTE);
+      await say(
+        chatId,
+        `Send exactly <code>${formatSol(transfer.amountLamports)}</code> SOL to\n` +
+          `<code>${transfer.depositAddress}</code>\n` +
+          `before ${new Date(transfer.depositExpiresAtMs).toISOString()} (${minutesLeft} min).\n` +
+          "Any other amount, or a late deposit, is not credited.\n" +
+          "Send from a wallet you control: a refund goes back to it.\n" +
+          `Transfer <code>${transfer.transferId}</code>`,
+      );
+      // Shown once, in its own message. Never logged.
+      await say(
+        chatId,
+        `🔑 Recovery Code for <code>${transfer.transferId}</code>:\n<code>${transfer.recoveryCode}</code>\n` +
+          "Keep it. If this bot loses its data, paste it in the Invisible app to refund your deposit " +
+          "to the sending wallet (possible until the payout starts).",
+      );
+      void watch(transfer.transferId, chatId);
+    } catch (error) {
+      await ctx.reply(`Could not create the transfer: ${normalizeError(error)}`);
+    }
+  })();
+});
+
+bot.command("status", async (ctx) => {
+  const records = await chatTransfers(String(ctx.chat.id));
+  if (records.length === 0) return ctx.reply("No transfer in this chat.");
+  const lines = records.map(({ transfer, last, result }) => {
+    const state = result?.outcome ?? last?.phase ?? "awaiting_deposit";
+    const refundable = !result && last?.refundable ? " (refundable)" : "";
+    return `<code>${transfer.transferId}</code> ${formatSol(transfer.amountLamports)} SOL ${transfer.payoutWindow}: ${state}${refundable}`;
+  });
+  return ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
+});
+
+bot.command("refund", async (ctx) => {
+  const active = await chatTransfers(String(ctx.chat.id), true);
+  const wanted = ctx.match.trim();
+  const record = wanted
+    ? active.find(({ transfer }) => transfer.transferId === wanted)
+    : active.length === 1
+      ? active[0]
+      : undefined;
+  if (!record) return ctx.reply("Usage: /refund <transferId> (one of this chat's open transfers)");
+  try {
+    const accepted = await refundTransfer(client, record.transfer.transferId);
+    return ctx.reply(`Refund of ${formatSol(accepted.amountLamports)} SOL accepted, in progress.`);
+  } catch (error) {
+    return ctx.reply(`Refund refused: ${normalizeError(error)}`);
+  }
+});
+
+bot.catch(({ error, ctx }) => {
+  console.error(`update ${ctx.update.update_id}:`, normalizeError(error));
+  void ctx.reply("Something went wrong, please try again.").catch(() => {});
+});
+
+// Resume every transfer that was open when the bot stopped.
+for (const { transfer } of await listTransfers(client, { active: true })) {
+  const chatId = transfer.metadata.chatId;
+  if (!chatId) continue;
+  void say(chatId, `🔄 Bot restarted, still following <code>${transfer.transferId}</code>.`);
+  void watch(transfer.transferId, chatId);
+}
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => void bot.stop().then(() => close(client)).then(() => process.exit(0)));
+}
+await bot.start({ onStart: (me) => console.log(`@${me.username} running on ${network}`) });

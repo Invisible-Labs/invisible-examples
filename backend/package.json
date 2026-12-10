@@ -1,0 +1,20 @@
+{
+  "name": "invisible-example-backend",
+  "private": true,
+  "type": "module",
+  "description": "HTTP backend that opens private SOL transfers with @invisible-labs/sdk.",
+  "engines": {
+    "node": ">=22.21"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@invisible-labs/sdk": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
+  }
+}

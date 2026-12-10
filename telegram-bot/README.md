@@ -1,0 +1,103 @@
+# Telegram bot: private SOL transfers
+
+A Telegram bot that opens a private transfer, shows the deposit address, the exact amount and the
+Recovery Code, and reports the outcome. One file: [`src/bot.ts`](src/bot.ts).
+
+**Live demo:** _link added once deployed._
+
+> **Real funds.** By default the bot runs on Solana **Mainnet**: users send real SOL (1.5 SOL
+> minimum). Use `INVISIBLE_NETWORK=devnet` (and `@invisible-labs/sdk@devnet`) to test.
+
+```
+/send <amount SOL> <destination> [instant|1h|24h|7d]
+/status
+/refund [transferId]
+```
+
+## 1. Create the bot (BotFather)
+
+1. In Telegram, open a chat with [@BotFather](https://t.me/BotFather).
+2. Send `/newbot`, choose a display name, then a username ending in `bot`.
+3. BotFather replies with a token like `123456789:AA...`. Keep it secret.
+4. Optional: send `/setcommands`, pick your bot, and paste:
+   ```
+   send - Send SOL privately: /send <amount> <destination> [window]
+   status - Transfers of this chat
+   refund - Refund an open transfer
+   ```
+
+No channel or group id is needed: users talk to the bot in a private chat (or add it to a group).
+
+## 2. Quick test (local, one variable)
+
+```sh
+npm install
+cp .env.example .env      # paste TELEGRAM_BOT_TOKEN; DEMO_MODE=true is already set
+npm start
+```
+
+`DEMO_MODE=true` generates the storage key and the user id secret inside `data/`. Use it on your
+own machine only: anyone who copies `data/` can read the Recovery Codes.
+
+## 3. Deploy in 5 minutes
+
+Any host that runs a Docker image with a persistent volume works (a VPS, a container platform).
+The bot polls Telegram: no public URL or open port is needed.
+
+1. Create the bot with BotFather (section 1) and copy its token.
+2. Generate two secrets once and store them in your password manager or secret store:
+   ```sh
+   openssl rand -base64 32   # STORAGE_KEY
+   openssl rand -base64 32   # USER_ID_SECRET
+   ```
+3. Set the three variables below on your host (or export them in your shell).
+4. Start it with Docker Compose, from this folder:
+   ```sh
+   docker compose up -d --build
+   docker compose logs -f     # "@<your bot> running on mainnet"
+   ```
+   Or with Docker alone: `docker build -t invisible-telegram-bot .`, then
+   `docker run -d --restart unless-stopped -e TELEGRAM_BOT_TOKEN -e STORAGE_KEY -e USER_ID_SECRET -v bot-data:/app/data invisible-telegram-bot`.
+5. Send `/start` to your bot.
+
+| Variable             | Required | How to get it                                       |
+| -------------------- | -------- | --------------------------------------------------- |
+| `TELEGRAM_BOT_TOKEN` | yes      | BotFather, `/newbot` (section 1)                    |
+| `STORAGE_KEY`        | yes      | `openssl rand -base64 32`, once                     |
+| `USER_ID_SECRET`     | yes      | `openssl rand -base64 32`, once                     |
+| `INVISIBLE_NETWORK`  | no       | `mainnet` (default) or `devnet`                     |
+| `ALLOWED_USER_IDS`   | no       | Comma-separated Telegram user ids; empty = everyone |
+
+Other optional settings: `DATA_DIR` (default `./data`, `/app/data` in the image),
+`INVISIBLE_COORDINATOR_URL` (another coordinator, `wss://` only), `TELEGRAM_API_BASE_URL`
+(self-hosted Bot API server). Every setting is an environment variable; `.env` is optional.
+
+- **Keep `STORAGE_KEY` in your platform's secret store, never inside `DATA_DIR` or the repository,
+  and never change it.** Losing it loses every stored Recovery Code.
+- Keep the `/app/data` volume and back it up: it holds the only server copy of each open
+  transfer. The image runs as the unprivileged `node` user (uid 1000): the volume must be writable
+  by it. Run one bot per volume.
+- Outside `DEMO_MODE`, the bot refuses to start without `STORAGE_KEY` and `USER_ID_SECRET`, and if
+  its records would not be stored durably.
+
+## How it works
+
+- `/send` calls `createTransfer`, replies with the deposit address, exact amount and deadline, then
+  sends the Recovery Code in a separate message. The bot calls `waitForTransfer` and posts `paid`,
+  `refunded`, `expired` or `failed`.
+- The Recovery Code lets the user refund the deposit to the sending wallet from the Invisible app if
+  the bot loses its data, until the payout starts. The bot never logs it.
+- A transfer belongs to the chat that created it (`metadata.chatId`, kept locally, never sent).
+  `/status` and `/refund` only see that chat's transfers.
+- The SDK keeps nothing on disk by default. The bot turns persistence on (`clientPersistence: true`
+  with `fileStorage`) so a restart can resume every open transfer: each record holds the transfer
+  id, status secret, Recovery Code and deposit data, encrypted with `STORAGE_KEY` in `DATA_DIR`.
+  See [Sync and reconnect](https://docs.invisible.exchange/docs/sdk/sync/).
+- At startup the bot lists active transfers and resumes them, so a crash or restart loses nothing.
+- Each Telegram user id is hashed locally into a batch exclusion id: a user's own deposits never
+  pay that same user.
+- Users should deposit from a wallet they control: a refund goes back to the sending address.
+
+## Serverless variant (Cloudflare Workers)
+
+The same bot also runs on Cloudflare Workers, without a server or a disk (webhook, one Durable Object, encrypted records, alarm-based resume): see [`cloudflare-worker/`](cloudflare-worker).
