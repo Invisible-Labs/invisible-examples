@@ -1,0 +1,185 @@
+/* One dark theme, one centered card. Colours, radii and spacing are tokens: change them here. */
+:root {
+  --ink: #0a0a0d;
+  --card: #141518;
+  --block: #1b1c1f;
+  --control: #26272b;
+  --line: #2c2c2f;
+  --text: #f5f5f8;
+  --text-secondary: #c9cace;
+  --text-muted: #949599;
+  --ultraviolet: #6e41ff;
+  --ultraviolet-dim: #1d1733;
+  --blacklight: #bdb0ff;
+  --success: #41ae61;
+  --warning: #c8900e;
+  --danger: #ff686c;
+  --paper: #f5f5f8;
+  --ultraviolet-hover: #5f33f0;
+  --line-field: #5c5d60;
+  --qr-paper: #fff;
+  --backdrop: rgb(10 10 13 / 0.7);
+
+  --radius-card: 24px;
+  --radius-block: 16px;
+  --radius-control: 12px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --card-width: 480px;
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 120ms;
+
+  color-scheme: dark;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--ink);
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  padding: var(--space-4);
+  /* Dot texture that fades towards the top, behind the card. */
+  background:
+    linear-gradient(to bottom, var(--ink) 35%, transparent),
+    radial-gradient(circle, var(--line) 1px, transparent 1.5px) 0 0 / 12px 12px;
+}
+#root { max-width: var(--card-width); margin: 0 auto; display: grid; gap: var(--space-4); }
+h1, h2, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 2px solid var(--blacklight); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.mono, code { font-family: var(--font-mono); font-size: 0.9em; }
+.help, .footnote, .empty { color: var(--text-muted); font-size: 13px; }
+.error { color: var(--danger); font-size: 14px; padding: 0 var(--space-2); }
+.refund-note, .phase, .outcome { color: var(--text-secondary); }
+.closed { color: var(--warning); }
+.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* Page header: wordmark and the signed-in account. */
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-1); }
+.wordmark { white-space: nowrap; font-size: 17px; font-weight: 500; letter-spacing: -0.02em; }
+.wordmark small { color: var(--text-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; margin-left: var(--space-2); }
+
+/* The card and its inner blocks. */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-2); display: grid; gap: var(--space-2); }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-1); min-height: 40px; }
+.card-title { display: flex; align-items: center; gap: var(--space-2); }
+.card-head h1 { font-size: 15px; font-weight: 500; border-radius: var(--space-1); }
+.card-head h1:focus { outline: none; }
+.stack { display: grid; gap: var(--space-2); }
+.block { background: var(--block); border-radius: var(--radius-block); padding: var(--space-4); display: grid; gap: var(--space-3); min-width: 0; }
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: var(--text-secondary); }
+.field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* Fields. */
+.amount-input, .text-input { flex: 1; min-width: 0; background: none; border: 0; padding: 0; border-radius: var(--space-1); }
+.amount-input, .amount { font-size: 40px; line-height: 1.1; font-weight: 400; letter-spacing: -0.03em; }
+.amount small { font-size: 17px; color: var(--text-muted); letter-spacing: 0; }
+.text-input { font-size: 15px; padding: var(--space-2) 0; }
+.text-input::placeholder { color: var(--text-muted); font-family: var(--font-sans); }
+.address, .recovery-code { word-break: break-all; user-select: all; color: var(--text); }
+.recovery-code { background: var(--card); border-radius: var(--radius-control); padding: var(--space-3); }
+
+/* Small rounded buttons and labels. */
+.pill { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; background: var(--control); border-radius: var(--radius-pill); padding: var(--space-2) var(--space-3); font-weight: 500; white-space: nowrap; transition: background var(--fast) var(--ease); }
+button.pill:hover { background: var(--line); }
+.token-dot { width: 14px; height: 14px; border-radius: 50%; background: linear-gradient(135deg, var(--blacklight), var(--ultraviolet)); }
+.icon-button { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--text-secondary); }
+.icon-button:hover { background: var(--control); }
+.badge { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+.badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+.badge[data-tone="good"]::before { background: var(--success); }
+.badge[data-tone="wait"]::before { background: var(--warning); }
+.badge[data-tone="active"]::before { background: var(--blacklight); }
+.badge[data-tone="bad"]::before { background: var(--danger); }
+
+/* Tabs and payout window: radio buttons drawn as one segmented control. */
+.segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--card); border-radius: var(--radius-pill); padding: var(--space-1); }
+.segmented label { position: relative; }
+.segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.segmented span { display: flex; align-items: center; justify-content: center; gap: var(--space-1); padding: var(--space-2); border-radius: var(--radius-pill); color: var(--text-muted); font-weight: 500; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.segmented input:checked + span { background: var(--control); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-field); }
+.segmented input:focus-visible + span { outline: 2px solid var(--blacklight); outline-offset: 2px; }
+
+/* The one big action of each screen. */
+.action { width: 100%; padding: var(--space-4); border-radius: var(--radius-block); background: var(--ultraviolet); color: var(--paper); font-size: 17px; font-weight: 500; transition: background var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.action:hover:not(:disabled) { background: var(--ultraviolet-hover); }
+.action:active:not(:disabled) { transform: scale(0.99); }
+.action:disabled { background: var(--ultraviolet-dim); color: var(--blacklight); }
+.action.secondary { background: var(--block); color: var(--text); }
+.action.secondary:hover:not(:disabled) { background: var(--control); }
+
+/* Deposit. */
+.qr { background: var(--qr-paper); border-radius: var(--radius-control); image-rendering: pixelated; justify-self: center; max-width: 100%; height: auto; }
+.block:has(> .qr) .help { text-align: center; }
+.deadline { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); }
+.deadline .badge { font-family: var(--font-mono); color: var(--text); }
+
+/* Status. */
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); font-size: 13px; color: var(--text-muted); }
+.steps li { display: grid; gap: var(--space-2); }
+.steps li::before { content: ""; height: 3px; border-radius: var(--radius-pill); background: var(--control); }
+.steps li[data-state="done"] { color: var(--text-secondary); }
+.steps li[data-state="done"]::before { background: var(--success); }
+.steps li[data-state="current"] { color: var(--text); }
+.steps li[data-state="current"]::before { background: var(--blacklight); }
+.outcome[data-outcome="paid"] { color: var(--text); }
+.details { display: grid; gap: var(--space-2); font-size: 14px; }
+.details div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; }
+.details dt { color: var(--text-muted); }
+.details .pill { padding: var(--space-1) var(--space-3); font-size: 13px; }
+
+/* The list of transfers. */
+.transfer-list { display: grid; gap: var(--space-1); }
+.transfer-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-control); text-align: left; text-decoration: none; color: inherit; transition: background var(--fast) var(--ease); }
+.transfer-list button { background: var(--block); padding: var(--space-4); border-radius: var(--radius-block); }
+.transfer-list button > span:first-child { display: grid; }
+.transfer-list strong { font-weight: 500; }
+.transfer-list button:hover { background: var(--control); }
+.empty { padding: var(--space-6); text-align: center; }
+
+/* Under the card. */
+.links { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--space-2) var(--space-6); }
+.links button { color: var(--text-secondary); font-size: 14px; padding: var(--space-2); border-radius: var(--space-2); }
+.links button:hover { color: var(--text); }
+.footnote { text-align: center; }
+
+/* The Private toggle: a checkbox drawn as a switch. */
+.switch-label { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 500; cursor: pointer; }
+.switch { appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: var(--radius-pill); background: var(--control); box-shadow: inset 0 0 0 1px var(--line-field); cursor: pointer; transition: background var(--fast) var(--ease); }
+.switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-muted); transition: transform var(--fast) var(--ease), background var(--fast) var(--ease); }
+.switch:checked { background: var(--ultraviolet); box-shadow: none; }
+.switch:checked::before { transform: translateX(18px); background: var(--paper); }
+
+/* Header account, balance, confirmation. */
+.account-pill { color: var(--text-secondary); }
+.tabs { background: var(--block); }
+.tabs span { padding: var(--space-3); }
+.balance { font-size: 28px; line-height: 1.2; letter-spacing: -0.02em; }
+.balance small { font-size: 15px; color: var(--text-muted); letter-spacing: 0; }
+.confirm { color: var(--text); }
+.notice { color: var(--warning); font-size: 14px; padding: 0 var(--space-2); }
+
+@media (max-width: 420px) {
+  body { padding: var(--space-2); }
+  .amount-input, .amount { font-size: 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
