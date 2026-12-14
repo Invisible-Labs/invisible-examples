@@ -2,17 +2,18 @@
 //
 //   /send <amount SOL> <destination> [instant|1h|24h|7d]   open a transfer
 //   /status                                                 transfers of this chat
-//   /refund [transferId]                                    refund before the payout starts
+//   /refund [transferId]                                    refund before the payout is locked
+//   /recover <Recovery Code>                                refund with the code alone (no stored data needed)
 //
 // Telegram calls the Worker (webhook). The Worker hands every update to ONE Durable Object, which
 // keeps the SDK client, the transfer records (encrypted, in its own storage) and an alarm. While a
 // transfer is open, the alarm fires every ALARM_INTERVAL_MS: it restarts watching after the object
 // was evicted or restarted, so no permanent process is needed. A transfer belongs to the private
-// chat that created it. On mainnet these are real SOL.
+// chat that created it. The bot runs on Solana Mainnet: these are real SOL.
 import "./frostWasm.js"; // first: lets the SDK load its FROST wasm on Workers
 import { DurableObject } from "cloudflare:workers";
-import { Bot, webhookCallback, type Context } from "grammy";
-import { normalizeError } from "@invisible-labs/sdk";
+import { Bot, webhookCallback } from "grammy";
+import { CommandError, normalizeError, PolicyValidationError, TransportError } from "@invisible-labs/sdk";
 import {
   connect,
   createTransfer,
@@ -22,7 +23,6 @@ import {
   refundTransfer,
   removeTransfer,
   waitForTransfer,
-  type Network,
   type PayoutWindow,
   type TransferClient,
   type TransferRecord,
@@ -37,9 +37,19 @@ const PRIVATE_CHAT = "private";
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const SOL_DECIMALS = 9;
 const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
-const NETWORKS = ["mainnet", "devnet"] as const satisfies readonly Network[];
+const NETWORK = "mainnet";
+/** Names this app in the hash of Telegram user ids. Never change it. */
 const APP_NAMESPACE = "telegram-bot-worker.invisible-examples";
 const MIN_USER_ID_SECRET_BYTES = 32;
+const REFUND_TEXT = {
+  requestedUntracked: "Refund requested. The SOL goes back to the wallet you paid from; check it there.",
+  invalidCode: "This Recovery Code is not valid. Check it and try again.",
+  refused: "This transfer cannot be refunded now.",
+  unknown: "Your refund request may have gone through. Check the wallet you paid from.",
+  busy: "The service is busy or paused. Nothing was refunded yet. Try again later.",
+  generic: "Something went wrong. Please try again.",
+} as const;
+const NO_SENDER_TEXT = "I cannot tell who is sending this. Message me from your own account, in a private chat.";
 /** A public demo bot: at most this many open transfers per chat (created or being created). */
 const MAX_OPEN_TRANSFERS_PER_CHAT = 2;
 /** /status lists at most this many transfers, newest first. */
@@ -120,6 +130,19 @@ function outcomeText(result: TransferResult): string {
   }
 }
 
+/** A sentence for the user; the raw error (codes, amounts) is never shown. */
+function refundErrorText(error: unknown): string {
+  if (error instanceof PolicyValidationError) return REFUND_TEXT.invalidCode;
+  if (error instanceof CommandError && error.code === "REJECTED_STATE") return REFUND_TEXT.refused;
+  if (error instanceof CommandError && error.code === "RETRYABLE_BUSY") return REFUND_TEXT.busy;
+  if (error instanceof TransportError) return REFUND_TEXT.unknown;
+  // The request left but its answer was lost: the refund may have been accepted.
+  if (error instanceof CommandError && error.code === "REJECTED_STALE_JOB" && error.coordinatorCode === undefined) {
+    return REFUND_TEXT.unknown;
+  }
+  return REFUND_TEXT.generic;
+}
+
 function base64ToBytes(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
@@ -132,7 +155,6 @@ function isStale({ transfer, last, result }: TransferRecord, nowMs: number): boo
 }
 
 export class TelegramBot extends DurableObject<Env> {
-  private readonly network: Network;
   private readonly bot: Bot;
   private readonly handleWebhook: (request: Request) => Promise<Response>;
   private clientPromise: Promise<TransferClient> | null = null;
@@ -146,9 +168,6 @@ export class TelegramBot extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const network = NETWORKS.find((name) => name === env.INVISIBLE_NETWORK);
-    if (!network) throw new Error(`INVISIBLE_NETWORK must be one of: ${NETWORKS.join(", ")}`);
-    this.network = network;
     this.bot = new Bot(env.TELEGRAM_BOT_TOKEN, {
       // Optional: another Bot API server (a self-hosted one, or a local fake in tests).
       client: env.TELEGRAM_API_ROOT ? { apiRoot: env.TELEGRAM_API_ROOT } : {},
@@ -167,18 +186,24 @@ export class TelegramBot extends DurableObject<Env> {
     this.clientPromise ??= (async () => {
       const storageKey = base64ToBytes(this.env.STORAGE_KEY);
       if (storageKey.byteLength !== STORAGE_KEY_BYTES) throw new Error(`STORAGE_KEY must be ${STORAGE_KEY_BYTES} bytes in base64`);
-      if (new TextEncoder().encode(this.env.USER_ID_SECRET).byteLength < MIN_USER_ID_SECRET_BYTES) {
-        throw new Error(`USER_ID_SECRET must be at least ${MIN_USER_ID_SECRET_BYTES} bytes`);
+      const userIdSecret = this.env.USER_ID_SECRET;
+      // Checked here: the SDK would only refuse a short secret at the first transfer.
+      if (
+        new TextEncoder().encode(userIdSecret).byteLength < MIN_USER_ID_SECRET_BYTES ||
+        userIdSecret.trim() !== userIdSecret
+      ) {
+        throw new Error(`USER_ID_SECRET must be at least ${MIN_USER_ID_SECRET_BYTES} bytes, without leading or trailing whitespace`);
       }
       const client = await connect({
-        network: this.network,
+        network: NETWORK,
         // Persistence is off by default. Turn it on, in this Durable Object's storage encrypted
         // with STORAGE_KEY, so a restart or an eviction loses nothing.
         clientPersistence: true,
         storage: await durableObjectStorage(this.ctx.storage, storageKey),
-        // Hashes each Telegram user id locally, so a user's own deposits never pay that user.
+        // Hashes each Telegram user id locally (keyed with USER_ID_SECRET), so a user's own deposits
+        // never pay that user. Never rotate the secret: earlier deposits would no longer be excluded.
         appNamespace: APP_NAMESPACE,
-        userIdSecret: this.env.USER_ID_SECRET,
+        userIdSecret,
       });
       if (!client.durableStorage) throw new Error("transfer records would live in memory only");
       return client;
@@ -351,13 +376,16 @@ export class TelegramBot extends DurableObject<Env> {
 
     bot.command("start", (ctx) =>
       ctx.reply(
-        `Send SOL privately${
-          this.network === "mainnet" ? ` (real SOL, ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} SOL minimum)` : " (Devnet)"
-        }.\n/send <amount SOL> <destination> [instant|1h|24h|7d]\n/status, /refund [transferId]`,
+        `Send SOL privately (real SOL, ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} SOL minimum).\n` +
+          "/send <amount SOL> <destination> [instant|1h|24h|7d]\n/status, /refund [transferId]\n/recover <Recovery Code>",
       ),
     );
 
     bot.command("send", async (ctx) => {
+      // The sender's own Telegram id, on every transfer. Without a real sender (no `from`, or a
+      // message sent on behalf of a chat) the transfer is refused: never fall back to the chat id.
+      if (!ctx.from || ctx.from.is_bot || ctx.senderChat) return ctx.reply(NO_SENDER_TEXT);
+      const userId = String(ctx.from.id);
       const [amountText = "", destination = "", windowText = "instant"] = ctx.match.split(/\s+/);
       const amountLamports = solToLamports(amountText);
       const payoutWindow = PAYOUT_WINDOWS.find((window) => window === windowText);
@@ -388,7 +416,7 @@ export class TelegramBot extends DurableObject<Env> {
         throw error;
       }
       // Answer the webhook now: creation can retry for a few seconds.
-      void this.openTransfer(ctx, chatId, amountLamports, destination, payoutWindow).finally(release);
+      void this.openTransfer(chatId, userId, amountLamports, destination, payoutWindow).finally(release);
     });
 
     bot.command("status", async (ctx) => {
@@ -420,7 +448,24 @@ export class TelegramBot extends DurableObject<Env> {
         const accepted = await refundTransfer(await this.client(), record.transfer.transferId);
         return ctx.reply(`Refund of ${formatSol(accepted.amountLamports)} SOL accepted, in progress.`);
       } catch (error) {
-        return ctx.reply(`Refund refused: ${normalizeError(error)}`);
+        return ctx.reply(refundErrorText(error));
+      }
+    });
+
+    // Refund with the Recovery Code alone: works after the records were lost. Never logged.
+    bot.command("recover", async (ctx) => {
+      const recoveryCode = ctx.match.trim();
+      if (!recoveryCode) return ctx.reply("Usage: /recover <Recovery Code>");
+      try {
+        const accepted = await refundTransfer(await this.client(), { recoveryCode });
+        // tracked: this object still follows the transfer and reports "Refunded" to its chat.
+        return ctx.reply(
+          accepted.tracked
+            ? `Refund of ${formatSol(accepted.amountLamports)} SOL accepted, in progress.`
+            : REFUND_TEXT.requestedUntracked,
+        );
+      } catch (error) {
+        return ctx.reply(refundErrorText(error));
       }
     });
 
@@ -431,8 +476,8 @@ export class TelegramBot extends DurableObject<Env> {
   }
 
   private async openTransfer(
-    ctx: Context,
     chatId: string,
+    userId: string,
     amountLamports: number,
     destination: string,
     payoutWindow: PayoutWindow,
@@ -442,7 +487,7 @@ export class TelegramBot extends DurableObject<Env> {
         amountLamports,
         destination,
         payoutWindow,
-        userId: String(ctx.from?.id ?? chatId),
+        userId,
         metadata: { chatId }, // stays in this object's encrypted storage, never sent
       });
       const minutesLeft = Math.floor((transfer.depositExpiresAtMs - Date.now()) / MS_PER_MINUTE);
@@ -458,9 +503,12 @@ export class TelegramBot extends DurableObject<Env> {
       // Shown once, in its own message. Never logged, never stored in clear.
       await this.say(
         chatId,
-        `🔑 Recovery Code for <code>${transfer.transferId}</code>:\n<code>${transfer.recoveryCode}</code>\n` +
-          "Keep it. If this bot loses its data, paste it in the Invisible app to refund your deposit " +
-          "to the sending wallet (possible until the payout starts).",
+        `🔑 Your Recovery Code for <code>${transfer.transferId}</code>:\n<code>${transfer.recoveryCode}</code>\n` +
+          "Save it now. It is shown only once.\n" +
+          "If this bot loses your transfer, send /recover &lt;Recovery Code&gt; to get your deposit back to " +
+          "the wallet you paid from, until its payout is locked. After that, a refund is no longer possible.\n" +
+          "It cannot send your SOL anywhere else. Do not share it: anyone with it can cancel your transfer. " +
+          "Telegram keeps this chat's history.",
       );
       const [record] = (await listTransfers(await this.client())).filter(
         (stored) => stored.transfer.transferId === transfer.transferId,

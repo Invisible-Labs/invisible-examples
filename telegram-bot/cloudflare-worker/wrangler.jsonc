@@ -14,8 +14,6 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TelegramBot"] }],
   "vars": {
-    // "mainnet" (real SOL, needs @invisible-labs/sdk@latest) or "devnet" (@invisible-labs/sdk@devnet).
-    "INVISIBLE_NETWORK": "mainnet",
     // Optional: comma-separated Telegram user ids allowed to use the bot. Empty: everyone.
     "ALLOWED_USER_IDS": "",
     // Optional: another Bot API server. Empty: https://api.telegram.org.

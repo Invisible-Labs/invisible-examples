@@ -2,16 +2,17 @@
 //
 //   /send <amount SOL> <destination> [instant|1h|24h|7d]   open a transfer
 //   /status                                                 transfers of this chat
-//   /refund [transferId]                                    refund before the payout starts
+//   /refund [transferId]                                    refund before the payout is locked
+//   /recover <Recovery Code>                                refund with the code alone (no stored data needed)
 //
 // Transfer records (with their Recovery Code) live in an encrypted folder, so a restart
 // resumes every open transfer. A transfer belongs to the chat that created it.
-// On mainnet these are real SOL.
+// The bot runs on Solana Mainnet: these are real SOL.
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Bot } from "grammy";
-import { normalizeError } from "@invisible-labs/sdk";
+import { CommandError, normalizeError, PolicyValidationError, TransportError } from "@invisible-labs/sdk";
 import { fileStorage } from "@invisible-labs/sdk/node";
 import {
   connect,
@@ -22,7 +23,6 @@ import {
   MIN_ENTRY_AMOUNT_LAMPORTS,
   refundTransfer,
   waitForTransfer,
-  type Network,
   type PayoutWindow,
   type TransferRecord,
   type TransferResult,
@@ -31,9 +31,22 @@ import {
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const SOL_DECIMALS = 9;
 const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
-const NETWORKS = ["mainnet", "devnet"] as const satisfies readonly Network[];
+const NETWORK = "mainnet";
+/** Names this app in the hash of Telegram user ids. Never change it. */
 const APP_NAMESPACE = "telegram-bot.invisible-examples";
 const SECRET_BYTES = 32;
+const MIN_USER_ID_SECRET_BYTES = 32;
+const REFUND_TEXT = {
+  requestedUntracked: "Refund requested. The SOL goes back to the wallet you paid from; check it there.",
+  invalidCode: "This Recovery Code is not valid. Check it and try again.",
+  refused: "This transfer cannot be refunded now.",
+  unknown: "Your refund request may have gone through. Check the wallet you paid from.",
+  busy: "The service is busy or paused. Nothing was refunded yet. Try again later.",
+  generic: "Something went wrong. Please try again.",
+} as const;
+const PRIVATE_CHAT = "private";
+const RECOVER_IN_PRIVATE_TEXT = "Send /recover to me in a private chat: a Recovery Code must stay secret.";
+const NO_SENDER_TEXT = "I cannot tell who is sending this. Message me from your own account, in a private chat.";
 /** Delay before watching a transfer again after waitForTransfer rejected (attestation, network). */
 const REWATCH_DELAY_MS = 30_000;
 const MS_PER_MINUTE = 60_000;
@@ -45,9 +58,6 @@ function fail(message: string): never {
   process.exit(1);
 }
 const token = env.TELEGRAM_BOT_TOKEN || fail("set TELEGRAM_BOT_TOKEN (see README: BotFather)");
-const network =
-  NETWORKS.find((name) => name === (env.INVISIBLE_NETWORK || "mainnet")) ??
-  fail(`INVISIBLE_NETWORK must be one of: ${NETWORKS.join(", ")}`);
 const dataDir = env.DATA_DIR || "./data";
 const demoMode = env.DEMO_MODE === "true";
 /** Optional allow list of Telegram user ids, comma separated. Empty: everyone may use the bot. */
@@ -78,14 +88,22 @@ function loadSecrets(): { storageKey: Buffer; userIdSecret: string } {
 }
 const secrets = loadSecrets();
 if (secrets.storageKey.length !== SECRET_BYTES) fail(`STORAGE_KEY must be ${SECRET_BYTES} bytes in base64`);
+// Checked here: the SDK would only refuse a short secret at the first transfer.
+if (
+  Buffer.byteLength(secrets.userIdSecret, "utf8") < MIN_USER_ID_SECRET_BYTES ||
+  secrets.userIdSecret.trim() !== secrets.userIdSecret
+) {
+  fail(`USER_ID_SECRET must be at least ${MIN_USER_ID_SECRET_BYTES} bytes, without leading or trailing whitespace`);
+}
 
 const client = await connect({
-  network,
+  network: NETWORK,
   // Persistence is off by default. Turn it on so encrypted records survive restarts:
   // a crash after the deposit loses nothing.
   clientPersistence: true,
   storage: fileStorage(join(dataDir, "transfers"), { encryptionKey: secrets.storageKey }),
-  // Hashes each Telegram user id locally, so a user's own deposits never pay that user.
+  // Hashes each Telegram user id locally (keyed with USER_ID_SECRET), so a user's own deposits
+  // never pay that user. Never rotate the secret: earlier deposits would no longer be excluded.
   appNamespace: APP_NAMESPACE,
   userIdSecret: secrets.userIdSecret,
   ...(env.INVISIBLE_COORDINATOR_URL && { coordinatorUrl: env.INVISIBLE_COORDINATOR_URL }),
@@ -130,6 +148,19 @@ function outcomeText(result: TransferResult): string {
   }
 }
 
+/** A sentence for the user; the raw error (codes, amounts) is never shown. */
+function refundErrorText(error: unknown): string {
+  if (error instanceof PolicyValidationError) return REFUND_TEXT.invalidCode;
+  if (error instanceof CommandError && error.code === "REJECTED_STATE") return REFUND_TEXT.refused;
+  if (error instanceof CommandError && error.code === "RETRYABLE_BUSY") return REFUND_TEXT.busy;
+  if (error instanceof TransportError) return REFUND_TEXT.unknown;
+  // The request left but its answer was lost: the refund may have been accepted.
+  if (error instanceof CommandError && error.code === "REJECTED_STALE_JOB" && error.coordinatorCode === undefined) {
+    return REFUND_TEXT.unknown;
+  }
+  return REFUND_TEXT.generic;
+}
+
 const say = (chatId: string, text: string) =>
   bot.api.sendMessage(chatId, text, { parse_mode: "HTML" }).catch((error) => {
     console.error(`could not message chat ${chatId}:`, normalizeError(error));
@@ -165,13 +196,20 @@ async function chatTransfers(chatId: string, active?: boolean): Promise<Transfer
 
 bot.command("start", (ctx) =>
   ctx.reply(
-    `Send SOL privately${network === "mainnet" ? " (real SOL, 1.5 SOL minimum)" : " (Devnet)"}.\n` +
+    `Send SOL privately (real SOL, ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} SOL minimum).\n` +
       "/send <amount SOL> <destination> [instant|1h|24h|7d]\n" +
-      "/status, /refund [transferId]",
+      "/status, /refund [transferId]\n" +
+      "/recover <Recovery Code>",
   ),
 );
 
 bot.command("send", async (ctx) => {
+  // The sender's own Telegram id, on every transfer. Without a real sender the transfer is refused:
+  // a channel post has no `from`, and a message sent on behalf of a chat (anonymous group admin,
+  // linked channel) carries a placeholder user shared by everyone. Never fall back to the chat id,
+  // which is shared by every member of a group.
+  if (!ctx.from || ctx.from.is_bot || ctx.senderChat) return ctx.reply(NO_SENDER_TEXT);
+  const userId = String(ctx.from.id);
   const [amountText = "", destination = "", windowText = "instant"] = ctx.match.split(/\s+/);
   const amountLamports = solToLamports(amountText);
   const payoutWindow = PAYOUT_WINDOWS.find((window) => window === windowText);
@@ -190,7 +228,7 @@ bot.command("send", async (ctx) => {
         amountLamports,
         destination,
         payoutWindow,
-        userId: String(ctx.from?.id ?? chatId),
+        userId,
         metadata: { chatId }, // stays in local storage, never sent
       });
       const minutesLeft = Math.floor((transfer.depositExpiresAtMs - Date.now()) / MS_PER_MINUTE);
@@ -206,9 +244,12 @@ bot.command("send", async (ctx) => {
       // Shown once, in its own message. Never logged.
       await say(
         chatId,
-        `🔑 Recovery Code for <code>${transfer.transferId}</code>:\n<code>${transfer.recoveryCode}</code>\n` +
-          "Keep it. If this bot loses its data, paste it in the Invisible app to refund your deposit " +
-          "to the sending wallet (possible until the payout starts).",
+        `🔑 Your Recovery Code for <code>${transfer.transferId}</code>:\n<code>${transfer.recoveryCode}</code>\n` +
+          "Save it now. It is shown only once.\n" +
+          "If this bot loses your transfer, send /recover &lt;Recovery Code&gt; to get your deposit back to " +
+          "the wallet you paid from, until its payout is locked. After that, a refund is no longer possible.\n" +
+          "It cannot send your SOL anywhere else. Do not share it: anyone with it can cancel your transfer. " +
+          "Telegram keeps this chat's history.",
       );
       void watch(transfer.transferId, chatId);
     } catch (error) {
@@ -241,8 +282,30 @@ bot.command("refund", async (ctx) => {
     const accepted = await refundTransfer(client, record.transfer.transferId);
     return ctx.reply(`Refund of ${formatSol(accepted.amountLamports)} SOL accepted, in progress.`);
   } catch (error) {
-    return ctx.reply(`Refund refused: ${normalizeError(error)}`);
+    return ctx.reply(refundErrorText(error));
   }
+});
+
+// Refund with the Recovery Code alone: works after the bot lost its data. The code is never logged.
+bot.command("recover", (ctx) => {
+  // A Recovery Code typed in a group would be read by every member.
+  if (ctx.chat.type !== PRIVATE_CHAT) return ctx.reply(RECOVER_IN_PRIVATE_TEXT);
+  const recoveryCode = ctx.match.trim();
+  if (!recoveryCode) return ctx.reply("Usage: /recover <Recovery Code>");
+  // Not awaited: the request can take a few seconds and must not block other chats.
+  void (async () => {
+    try {
+      const accepted = await refundTransfer(client, { recoveryCode });
+      // tracked: the bot still follows this transfer and reports "Refunded" to the chat that opened it.
+      await ctx.reply(
+        accepted.tracked
+          ? `Refund of ${formatSol(accepted.amountLamports)} SOL accepted, in progress.`
+          : REFUND_TEXT.requestedUntracked,
+      );
+    } catch (error) {
+      await ctx.reply(refundErrorText(error)).catch(() => {});
+    }
+  })();
 });
 
 bot.catch(({ error, ctx }) => {
@@ -261,4 +324,4 @@ for (const { transfer } of await listTransfers(client, { active: true })) {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => void bot.stop().then(() => close(client)).then(() => process.exit(0)));
 }
-await bot.start({ onStart: (me) => console.log(`@${me.username} running on ${network}`) });
+await bot.start({ onStart: (me) => console.log(`@${me.username} running on Solana ${NETWORK}`) });

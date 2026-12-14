@@ -3,12 +3,14 @@
 //   POST /transfers               open a transfer, returns the deposit request and the Recovery Code once
 //   GET  /transfers               the caller's transfers
 //   GET  /transfers/:id           status and last event of one transfer
-//   POST /transfers/:id/refund    refund before the payout starts (optional { recoveryCode })
+//   POST /transfers/:id/refund    refund before the payout is locked (optional { recoveryCode })
+//   POST /refunds                 refund with { recoveryCode } alone, when no record is left
 //
 // Every route needs `Authorization: Bearer <API_KEY>`. A transfer belongs to the key that created
 // it (API_KEYS can list several named keys). Records (with their Recovery Code) live in an encrypted folder, so a
-// restart resumes every open transfer. Built on node:http only. On mainnet these are real SOL.
-import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+// restart resumes every open transfer. Built on node:http only. The service runs on Solana Mainnet:
+// these are real SOL.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -23,7 +25,6 @@ import {
   MIN_ENTRY_AMOUNT_LAMPORTS,
   refundTransfer,
   waitForTransfer,
-  type Network,
   type PayoutWindow,
   type TransferRecord,
   type TransferResult,
@@ -32,12 +33,13 @@ import {
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const SOL_DECIMALS = 9;
 const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
-const NETWORKS = ["mainnet", "devnet"] as const satisfies readonly Network[];
+const NETWORK = "mainnet";
+/** Names this app in the hash of your user ids. Never change it. */
 const APP_NAMESPACE = "backend.invisible-examples";
 const SECRET_BYTES = 32;
+const MIN_USER_ID_SECRET_BYTES = 32;
 const MIN_API_KEY_LENGTH = 32;
 const DEFAULT_CALLER = "default";
-const USER_ID_SECRET_INFO = "invisible-examples/backend/user-id-secret";
 const DEFAULT_PORT = 3000;
 const DEFAULT_HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 16 * 1024;
@@ -50,6 +52,7 @@ const WEBHOOK_SIGNATURE_HEADER = "x-webhook-signature";
 const OWNER_KEY = "owner";
 const TRANSFER_ROUTE = /^\/transfers\/([^/]+)$/;
 const REFUND_ROUTE = /^\/transfers\/([^/]+)\/refund$/;
+const REFUND_BY_CODE_PATH = "/refunds";
 const HTTP = {
   ok: 200,
   created: 201,
@@ -67,9 +70,6 @@ function fail(message: string): never {
   console.error(`Configuration error: ${message}`);
   process.exit(1);
 }
-const network =
-  NETWORKS.find((name) => name === (env.INVISIBLE_NETWORK || "mainnet")) ??
-  fail(`INVISIBLE_NETWORK must be one of: ${NETWORKS.join(", ")}`);
 const dataDir = env.DATA_DIR || "./data";
 const demoMode = env.DEMO_MODE === "true";
 const port = Number(env.PORT || DEFAULT_PORT);
@@ -78,35 +78,42 @@ const webhookUrl = env.WEBHOOK_URL || "";
 const webhookSecret = env.WEBHOOK_SECRET || "";
 
 /**
- * STORAGE_KEY encrypts the transfer records (with their Recovery Codes) on disk; API_KEY lets your
- * app call this service. Both come from a secret store, outside DATA_DIR, and STORAGE_KEY never
- * changes. Only DEMO_MODE=true generates them into DATA_DIR, so a quick test needs no setting.
+ * STORAGE_KEY encrypts the transfer records (with their Recovery Codes) on disk; USER_ID_SECRET keys
+ * the hash of your user ids; API_KEY lets your app call this service. All come from a secret store,
+ * outside DATA_DIR. STORAGE_KEY and USER_ID_SECRET are two separate secrets and never change. Only
+ * DEMO_MODE=true generates them into DATA_DIR, so a quick test needs no setting.
  */
-function loadSecrets(): { storageKey: string; apiKeys: string } {
+function loadSecrets(): { storageKey: string; userIdSecret: string; apiKeys: string } {
   const apiKeys = env.API_KEYS || (env.API_KEY ? `${DEFAULT_CALLER}=${env.API_KEY}` : "");
-  if (env.STORAGE_KEY && apiKeys) return { storageKey: env.STORAGE_KEY, apiKeys };
-  if (!demoMode) fail("set STORAGE_KEY and API_KEY (or DEMO_MODE=true for a quick local test)");
+  if (env.STORAGE_KEY && env.USER_ID_SECRET && apiKeys) {
+    return { storageKey: env.STORAGE_KEY, userIdSecret: env.USER_ID_SECRET, apiKeys };
+  }
+  if (!demoMode) fail("set STORAGE_KEY, USER_ID_SECRET and API_KEY (or DEMO_MODE=true for a quick local test)");
   console.warn("DEMO_MODE: secrets generated in DATA_DIR. Do not use this for real users.");
   const file = join(dataDir, "demo-secrets.json");
   if (!existsSync(file)) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const fresh = {
       storageKey: randomBytes(SECRET_BYTES).toString("base64"),
+      userIdSecret: randomBytes(SECRET_BYTES).toString("base64"),
       apiKey: randomBytes(SECRET_BYTES).toString("hex"),
     };
     writeFileSync(file, JSON.stringify(fresh), { mode: 0o600, flag: "wx" });
     console.warn(`DEMO_MODE: API key written to ${file}`);
   }
   const saved = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
-  return { storageKey: saved.storageKey!, apiKeys: `${DEFAULT_CALLER}=${saved.apiKey!}` };
+  // A demo folder made before USER_ID_SECRET existed. Never delete it: it may hold open transfers.
+  if (!saved.userIdSecret) fail(`${file} has no "userIdSecret": add one to that file (openssl rand -base64 32), see README "Upgrading"`);
+  return { storageKey: saved.storageKey!, userIdSecret: saved.userIdSecret, apiKeys: `${DEFAULT_CALLER}=${saved.apiKey!}` };
 }
 const secrets = loadSecrets();
 const storageKey = Buffer.from(secrets.storageKey, "base64");
 if (storageKey.length !== SECRET_BYTES) fail(`STORAGE_KEY must be ${SECRET_BYTES} bytes in base64 (openssl rand -base64 32)`);
-/** Keys the hash of your user ids. Derived from STORAGE_KEY unless USER_ID_SECRET is set. */
-const userIdSecret =
-  env.USER_ID_SECRET ||
-  Buffer.from(hkdfSync("sha256", storageKey, Buffer.alloc(0), USER_ID_SECRET_INFO, SECRET_BYTES)).toString("base64");
+// Checked here: the SDK would only refuse a short secret at the first transfer. Never logged.
+const { userIdSecret } = secrets;
+if (Buffer.byteLength(userIdSecret, "utf8") < MIN_USER_ID_SECRET_BYTES || userIdSecret.trim() !== userIdSecret) {
+  fail(`USER_ID_SECRET must be at least ${MIN_USER_ID_SECRET_BYTES} bytes, without leading or trailing whitespace (openssl rand -base64 32)`);
+}
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 /** "name=key,name2=key2" (API_KEYS) or a single API_KEY. Only the hashes stay in memory. */
@@ -122,12 +129,13 @@ const callers = secrets.apiKeys.split(",").filter(Boolean).map((entry) => {
 if (callers.length === 0) fail("API_KEYS is empty");
 
 const client = await connect({
-  network,
+  network: NETWORK,
   // Persistence is off by default. Turn it on so encrypted records survive restarts:
   // a crash after the deposit loses nothing.
   clientPersistence: true,
   storage: fileStorage(join(dataDir, "transfers"), { encryptionKey: storageKey }),
-  // Hashes each of your user ids locally, so a user's own deposits never pay that user.
+  // Hashes each of your user ids locally (keyed with USER_ID_SECRET), so a user's own deposits
+  // never pay that user. Never rotate the secret: earlier deposits would no longer be excluded.
   appNamespace: APP_NAMESPACE,
   userIdSecret,
   ...(env.INVISIBLE_COORDINATOR_URL && { coordinatorUrl: env.INVISIBLE_COORDINATOR_URL }),
@@ -220,19 +228,20 @@ async function handleCreate(owner: string, body: Record<string, unknown>) {
   const payoutWindow = PAYOUT_WINDOWS.find((window) => window === (body.payoutWindow ?? "instant"));
   const { destination, userId } = body;
   if (amountLamports === null || typeof destination !== "string" || !payoutWindow) {
-    throw new HttpError(HTTP.badRequest, `expected { amountSol: "1.5", destination, payoutWindow?: ${PAYOUT_WINDOWS.join("|")}, userId? }`);
+    throw new HttpError(HTTP.badRequest, `expected { amountSol: "1.5", destination, userId, payoutWindow?: ${PAYOUT_WINDOWS.join("|")} }`);
   }
   if (amountLamports < MIN_ENTRY_AMOUNT_LAMPORTS || amountLamports > MAX_ENTRY_AMOUNT_LAMPORTS) {
     throw new HttpError(HTTP.badRequest, `amountSol must be ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${formatSol(MAX_ENTRY_AMOUNT_LAMPORTS)}`);
   }
-  if (userId !== undefined && (typeof userId !== "string" || userId === "")) {
-    throw new HttpError(HTTP.badRequest, "userId must be a non-empty string");
+  // Required: without it the same-user protection would be silently off for this transfer.
+  if (typeof userId !== "string" || userId === "" || userId.trim() !== userId) {
+    throw new HttpError(HTTP.badRequest, "userId is required: the stable id of the paying user in your app, exactly as stored (non-empty, no surrounding whitespace)");
   }
   const transfer = await createTransfer(client, {
     amountLamports,
     destination,
     payoutWindow,
-    ...(userId !== undefined && { userId: `${owner}:${userId}` }),
+    userId: `${owner}:${userId}`, // one id space per API key
     metadata: { [OWNER_KEY]: owner }, // stays in local storage, never sent
   }).catch((error: unknown) => {
     throw sdkError(error);
@@ -266,6 +275,18 @@ async function handleRefund(owner: string, transferId: string, body: Record<stri
   return { transferId: accepted.transferId, refundSol: formatSol(accepted.amountLamports), tracked: accepted.tracked };
 }
 
+/** Refund with the Recovery Code alone: your app lost the transfer id, or this service its records. */
+async function handleRefundByCode(body: Record<string, unknown>) {
+  const { recoveryCode } = body;
+  if (typeof recoveryCode !== "string" || recoveryCode.trim() === "") {
+    throw new HttpError(HTTP.badRequest, "expected { recoveryCode }");
+  }
+  const accepted = await refundTransfer(client, { recoveryCode: recoveryCode.trim() }).catch((error: unknown) => {
+    throw sdkError(error);
+  });
+  return { transferId: accepted.transferId, refundSol: formatSol(accepted.amountLamports), tracked: accepted.tracked };
+}
+
 async function route(request: IncomingMessage): Promise<{ status: number; body: unknown }> {
   const owner = authenticate(request);
   const path = new URL(request.url ?? "/", "http://localhost").pathname;
@@ -286,6 +307,9 @@ async function route(request: IncomingMessage): Promise<{ status: number; body: 
   const refund = REFUND_ROUTE.exec(path);
   if (method === "POST" && refund) {
     return { status: HTTP.ok, body: await handleRefund(owner, decodeURIComponent(refund[1]!), await readJson(request)) };
+  }
+  if (method === "POST" && path === REFUND_BY_CODE_PATH) {
+    return { status: HTTP.ok, body: await handleRefundByCode(await readJson(request)) };
   }
   throw new HttpError(HTTP.notFound, "no such route");
 }
@@ -351,4 +375,4 @@ for (const { transfer } of await listTransfers(client, { active: true })) {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => server.close(() => void close(client).then(() => process.exit(0))));
 }
-server.listen(port, host, () => console.log(`listening on http://${host}:${port} (${network})`));
+server.listen(port, host, () => console.log(`listening on http://${host}:${port} (Solana ${NETWORK})`));
