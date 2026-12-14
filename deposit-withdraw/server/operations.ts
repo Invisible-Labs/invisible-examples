@@ -1,14 +1,21 @@
 // Deposits and withdrawals of one account, with or without the Private toggle.
 //
-//   Private deposit    the server opens an Invisible transfer to the user's wallet in the app; the
+//   Private deposit    the server opens an Invisible transfer to the user's embedded wallet; the
 //                      user pays its one-time deposit address from an outside wallet.
-//   Private withdraw   the server opens a transfer to the outside address, then the user's wallet in
-//                      the app pays the deposit address: one payment, exact amount, once.
+//   Private withdraw   the server opens a transfer to the outside address, then the user's embedded
+//                      wallet pays the deposit address: one payment, exact amount, once.
 //   Toggle off         deposit: the user sends to their wallet address. Withdraw: one direct transfer.
 //
-// Two rules keep a payment from being made twice:
-//   1. a signed transaction is written to disk before it leaves this process;
-//   2. no new one is signed while an earlier one may still land.
+// The user's wallet signs in the browser (the server holds no key), so a payment has two steps:
+// the server builds the transaction and stores it (`to_sign`); the page hands it to the wallet and
+// posts the signed result back; the server checks it, stores it (`signed`), then sends it.
+//
+// Three rules keep a payment from being made twice:
+//   1. the server accepts a signature only for the exact transaction it built and stored;
+//   2. a signed transaction is written to disk before it leaves this process, and only this
+//      process sends it;
+//   3. no new transaction is built while an earlier one may still land. Until then the wallet is
+//      handed the same bytes again: signing them twice gives the same signature, which lands once.
 import { randomUUID } from "node:crypto";
 import { PolicyValidationError, StorageError } from "@invisible-labs/sdk";
 import {
@@ -20,13 +27,13 @@ import {
   type TransferPhase,
 } from "@invisible-labs/sdk/transfer";
 import { isAddress } from "@solana/kit";
-import type { EmbeddedWallets } from "./embeddedWallet.ts";
 import { amountRefusal, AppError, createRefusal, errorLabel, refundRefusal, REFUND_SENTENCE, refuse } from "./errors.ts";
 import type { AppState, Created, Limits, OperationView } from "../shared/api.ts";
 import { lamportsToSol } from "./money.ts";
 import type { PrivateTransfers } from "./privateTransfers.ts";
 import { RpcError, type SolanaRpc } from "./solanaRpc.ts";
 import type { Account, Operation, Payment, Store } from "./store.ts";
+import { acceptSignature, BadSignedTransaction, buildTransfer } from "./walletPayment.ts";
 
 /** A private withdrawal is always paid instantly once matched: the app offers no payout window. */
 export const WITHDRAW_PAYOUT_WINDOW: PayoutWindow = "instant";
@@ -51,7 +58,7 @@ export type Timings = {
 };
 const DEFAULT_TIMINGS: Timings = { settlePollMs: 2_000, rewatchMs: 30_000, depositSeenPollMs: 5_000, balanceTtlMs: 5_000 };
 
-export type Deps = { store: Store; transfers: PrivateTransfers; rpc: SolanaRpc; wallets: EmbeddedWallets; timings?: Partial<Timings> };
+export type Deps = { store: Store; transfers: PrivateTransfers; rpc: SolanaRpc; timings?: Partial<Timings> };
 
 export type WithdrawInput = { amountLamports: number; destination: string; isPrivate: boolean; payoutWindow: PayoutWindow; requestId: string };
 
@@ -59,7 +66,6 @@ export class Operations {
   private readonly store: Store;
   private readonly transfers: PrivateTransfers;
   private readonly rpc: SolanaRpc;
-  private readonly wallets: EmbeddedWallets;
   private readonly timings: Timings;
   /** One wallet action at a time per account: the tail of each account's queue. */
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -68,11 +74,10 @@ export class Operations {
   private readonly balances = new Map<string, { lamports: number; readAtMs: number }>();
   private stopped = false;
 
-  constructor({ store, transfers, rpc, wallets, timings }: Deps) {
+  constructor({ store, transfers, rpc, timings }: Deps) {
     this.store = store;
     this.transfers = transfers;
     this.rpc = rpc;
-    this.wallets = wallets;
     this.timings = { ...DEFAULT_TIMINGS, ...timings };
   }
 
@@ -87,7 +92,7 @@ export class Operations {
   // Deposit
   // ---------------------------------------------------------------------------------------------
 
-  /** Private deposit: the payout goes to the user's wallet in the app, the user pays from outside. */
+  /** Private deposit: the payout goes to the user's embedded wallet, the user pays from outside. */
   createPrivateDeposit(account: Account, input: { amountLamports: number; requestId: string }): Promise<Created> {
     return this.oneAtATime(account.id, async () => {
       const repeated = this.repeatedRequest(account, input.requestId);
@@ -97,7 +102,7 @@ export class Operations {
       if (this.ownOperations(account).some((operation) => this.depositRequest(operation) !== null)) throw refuse.depositOpen();
       const transfer = await this.openTransfer(account, input.requestId, "deposit", {
         amountLamports: input.amountLamports,
-        destination: account.walletAddress, // the address the normal deposit screen shows
+        destination: account.walletAddress, // the user's Privy wallet: the address the normal deposit screen shows
         payoutWindow: "instant",
       });
       const operation = this.record(account, input.requestId, "deposit", transfer);
@@ -122,92 +127,136 @@ export class Operations {
       await this.checkWalletCovers(account, amountLamports);
 
       if (!input.isPrivate) {
-        // Toggle off: one direct, public transfer. Signed and stored in one step.
-        const payment = await this.signPayment(account, destination, amountLamports);
+        // Toggle off: one direct, public transfer, built and stored in one step.
+        const payment = await this.buildPayment(account, destination, amountLamports);
         const operation: Operation = {
           id: randomUUID(), ownerId: account.id, requestId: input.requestId, kind: "withdraw",
           amountLamports, destination, createdAtMs: Date.now(), transfer: null, payment,
         };
         this.store.data.operations.push(operation);
-        this.store.save(); // on disk before the transaction leaves
+        this.store.save();
         void this.settle(operation);
         return { operation: this.view(operation), recoveryCode: null, notice: null };
       }
 
       const transfer = await this.openTransfer(account, input.requestId, "withdraw", { amountLamports, destination, payoutWindow: input.payoutWindow });
       const operation = this.record(account, input.requestId, "withdraw", transfer);
-      // The transfer exists whatever happens next. If the payment cannot be signed now, nothing
+      // The transfer exists whatever happens next. If the payment cannot be built now, nothing
       // was sent: the page says so and offers to pay while the window is open.
-      const notice = await this.pay(account, operation).then(() => null, (error: unknown) => this.sentence(error));
+      const notice = await this.preparePayment(account, operation).then(() => null, (error: unknown) => this.sentence(error));
       // The payer is the user's own wallet, so a refund comes back to it: the code is the user's.
       return { operation: this.view(operation), recoveryCode: transfer.recoveryCode, notice };
     });
   }
 
-  /** "Pay now" on a private withdraw whose payment never left (RPC down at creation, expired blockhash). */
+  /**
+   * "Pay now" on a private withdraw whose payment never left (RPC down at creation, signature
+   * refused in the wallet, expired blockhash). A payment still waiting for its signature is
+   * answered as it is: the same transaction, never a second one.
+   */
   retryPayment(account: Account, operationId: string): Promise<OperationView> {
     return this.oneAtATime(account.id, async () => {
       const operation = this.store.operation(account.id, operationId);
       if (!operation) throw refuse.notFound();
+      if (this.signable(operation)) return this.view(operation);
       if (!this.payable(operation)) throw refuse.notPayable();
       await this.checkWalletCovers(account, operation.amountLamports);
-      await this.pay(account, operation);
+      await this.preparePayment(account, operation);
       return this.view(operation);
     });
   }
 
   /**
-   * The user's wallet in the app pays the deposit address of a private withdraw: one direct
-   * transfer of the exact amount. Called with the account's queue held.
+   * Builds the payment of a private withdraw: one direct transfer of the exact amount from the
+   * user's wallet to the deposit address. Nothing is sent here. Called with the account's queue held.
    */
-  private async pay(account: Account, operation: Operation): Promise<void> {
+  private async preparePayment(account: Account, operation: Operation): Promise<void> {
     const leg = operation.transfer;
     if (!leg || !this.payable(operation)) return;
-    // Rechecked right before signing: a late payment is not credited. The SDK keeps a 5 min margin.
+    await this.checkStillToPay(leg);
+    operation.payment = await this.buildPayment(account, leg.depositAddress, operation.amountLamports);
+    this.store.save(); // on disk before the page sees it
+    void this.settle(operation);
+  }
+
+  /** Checked before a payment is built, and again before it leaves. */
+  private async checkStillToPay(leg: NonNullable<Operation["transfer"]>): Promise<void> {
+    // A late payment is not credited. The SDK keeps a 5 min margin.
     if (depositWindowRemainingMs(leg.depositExpiresAtMs) === 0) throw refuse.windowClosed();
     // An address that already holds SOL was paid. An unreadable chain refuses too: a missed
     // window costs nothing, a second payment is lost.
     if ((await this.read(() => this.rpc.getBalance(leg.depositAddress))) > 0) throw refuse.alreadyPaid();
-    operation.payment = await this.signPayment(account, leg.depositAddress, operation.amountLamports);
-    this.store.save(); // on disk before the transaction leaves
-    void this.settle(operation);
   }
 
-  private async signPayment(account: Account, to: string, amountLamports: number): Promise<Payment> {
+  private async buildPayment(account: Account, to: string, amountLamports: number): Promise<Payment> {
     const { blockhash, lastValidBlockHeight } = await this.read(() => this.rpc.getLatestBlockhash());
-    const signed = await this.wallets.signTransfer({
-      accountId: account.id, walletSecret: account.walletSecret, to, amountLamports, blockhash, lastValidBlockHeight,
-    });
-    return { state: "signed", ...signed, lastValidBlockHeight };
+    const unsignedTransaction = buildTransfer({ from: account.walletAddress, to, amountLamports, blockhash, lastValidBlockHeight });
+    return { state: "to_sign", unsignedTransaction, signature: null, wireTransaction: null, lastValidBlockHeight };
   }
 
   /**
-   * Follows a signed payment until the chain answers. Only the chain concludes: a send that
-   * errors, or an RPC that does not answer, leaves it "signed". Sending the same bytes again is
-   * safe: one signature lands at most once.
+   * The page posts what the user's wallet signed. Accepted only if it is the stored transaction,
+   * byte for byte, signed by the account's wallet. Then it is written to disk, then sent.
+   */
+  submitSignature(account: Account, operationId: string, signedTransaction: string): Promise<OperationView> {
+    return this.oneAtATime(account.id, async () => {
+      const operation = this.store.operation(account.id, operationId);
+      const payment = operation?.payment;
+      if (!operation || !payment) throw refuse.notFound();
+      // The same answer posted twice (lost reply, double click): already taken, nothing new.
+      if (payment.state === "signed" || payment.state === "confirmed") return this.view(operation);
+      if (!this.signable(operation)) throw refuse.notSignable();
+      let accepted: Awaited<ReturnType<typeof acceptSignature>>;
+      try {
+        accepted = await acceptSignature(payment.unsignedTransaction, signedTransaction, account.walletAddress);
+      } catch (error) {
+        if (error instanceof BadSignedTransaction) throw refuse.badSignature();
+        throw error;
+      }
+      // The user took their time in the wallet: look again right before the payment leaves.
+      if (operation.transfer) await this.checkStillToPay(operation.transfer);
+      // `settle` may have declared it expired while the lines above waited.
+      if (payment.state !== "to_sign") throw refuse.notSignable();
+      payment.signature = accepted.signature;
+      payment.wireTransaction = accepted.wireTransaction;
+      payment.state = "signed";
+      this.store.save(); // on disk before the transaction leaves
+      await this.rpc.sendTransaction(accepted.wireTransaction).catch(() => undefined); // `settle` sends it again until the chain answers
+      return this.view(operation);
+    });
+  }
+
+  /**
+   * Follows a payment until it is over. Waiting for its signature: only its expiry ends it.
+   * Signed: only the chain concludes. A send that errors, or an RPC that does not answer, leaves
+   * it "signed". Sending the same bytes again is safe: one signature lands at most once.
    */
   private async settle(operation: Operation): Promise<void> {
     const payment = operation.payment;
     if (!payment) return;
-    while (!this.stopped && payment.state === "signed") {
+    const open = () => payment.state === "to_sign" || payment.state === "signed";
+    while (!this.stopped && open()) {
       try {
-        const state = await this.rpc.getSignatureState(payment.signature);
+        const state = payment.signature === null ? "unknown" : await this.rpc.getSignatureState(payment.signature);
         if (state !== "unknown") {
           this.concludePayment(operation, payment, state === "succeeded" ? "confirmed" : "failed");
         } else if ((await this.rpc.getFinalizedBlockHeight()) > payment.lastValidBlockHeight + EXPIRY_MARGIN_BLOCKS) {
-          // Its blockhash expired for good. Read once more, then it is certain: it never landed.
-          if ((await this.rpc.getSignatureState(payment.signature)) === "unknown") this.concludePayment(operation, payment, "not_sent");
-        } else {
+          // Its blockhash expired for good. Never signed: nothing exists to land. Signed: read
+          // once more, then it is certain that it never landed.
+          if (payment.signature === null || (await this.rpc.getSignatureState(payment.signature)) === "unknown") {
+            this.concludePayment(operation, payment, "not_sent");
+          }
+        } else if (payment.wireTransaction !== null) {
           await this.rpc.sendTransaction(payment.wireTransaction).catch(() => undefined);
         }
       } catch {
         // The chain could not be read: unknown stays unknown.
       }
-      if (payment.state === "signed") await this.sleep(this.timings.settlePollMs);
+      if (open()) await this.sleep(this.timings.settlePollMs);
     }
   }
 
-  private concludePayment(operation: Operation, payment: Payment, state: Payment["state"]): void {
+  private concludePayment(operation: Operation, payment: Payment, state: "confirmed" | "failed" | "not_sent"): void {
     payment.state = state;
     this.store.save();
     this.forgetBalance(operation.ownerId);
@@ -255,7 +304,7 @@ export class Operations {
 
   async state(account: Account): Promise<Omit<AppState, "environment">> {
     return {
-      account: { name: account.name, walletAddress: account.walletAddress },
+      account: { walletAddress: account.walletAddress },
       /** Read from the chain. Null: the RPC did not answer, nothing is claimed. */
       balanceLamports: await this.balance(account),
       limits: this.limits,
@@ -284,6 +333,7 @@ export class Operations {
       notFollowed: result === null && this.notFollowed.has(operation.id),
       paymentSeen: leg?.paymentSeen ?? false,
       payment: operation.payment && { state: operation.payment.state, signature: operation.payment.signature },
+      signRequest: this.signable(operation) ? { transaction: operation.payment!.unsignedTransaction } : null,
       canPay: this.canPay(operation),
     };
   }
@@ -297,13 +347,23 @@ export class Operations {
     return remainingMs > 0 ? { address: leg.depositAddress, remainingMs } : null;
   }
 
+  /** A private withdraw whose transfer still waits for its payment. */
+  private awaitsPayment(operation: Operation): boolean {
+    const leg = operation.transfer;
+    return operation.kind === "withdraw" && leg !== null && !leg.result && (leg.last?.phase ?? FIRST_PHASE) === FIRST_PHASE;
+  }
+
   /** A private withdraw still waiting for its payment, with no payment that landed or may still land. */
   private payable(operation: Operation): boolean {
-    const leg = operation.transfer;
-    if (operation.kind !== "withdraw" || !leg || leg.result) return false;
-    if ((leg.last?.phase ?? FIRST_PHASE) !== FIRST_PHASE) return false;
     const state = operation.payment?.state;
-    return state !== "signed" && state !== "confirmed";
+    return this.awaitsPayment(operation) && state !== "to_sign" && state !== "signed" && state !== "confirmed";
+  }
+
+  /** A payment built by the server that the wallet can still sign. */
+  private signable(operation: Operation): boolean {
+    if (operation.payment?.state !== "to_sign") return false;
+    if (!operation.transfer) return true; // a direct withdrawal: only its blockhash ends it
+    return this.awaitsPayment(operation) && depositWindowRemainingMs(operation.transfer.depositExpiresAtMs) > 0;
   }
 
   private canPay(operation: Operation): boolean {
@@ -348,7 +408,7 @@ export class Operations {
         void this.follow(operation);
         if (operation.kind === "deposit") void this.watchDepositAddress(operation);
       }
-      if (operation.payment?.state === "signed") void this.settle(operation);
+      if (operation.payment?.state === "to_sign" || operation.payment?.state === "signed") void this.settle(operation);
     }
   }
 
@@ -424,11 +484,11 @@ export class Operations {
 
   /**
    * The wallet pays the amount and the network fee, and is left empty or above the rent minimum.
-   * Payments signed but not landed yet are counted as spent: the balance does not show them.
+   * Payments built or signed but not landed yet are counted as spent: the balance does not show them.
    */
   private async checkWalletCovers(account: Account, amountLamports: number): Promise<void> {
     const inFlight = this.ownOperations(account)
-      .filter((operation) => operation.payment?.state === "signed")
+      .filter((operation) => operation.payment?.state === "to_sign" || operation.payment?.state === "signed")
       .reduce((sum, operation) => sum + operation.amountLamports + NETWORK_FEE_LAMPORTS, 0);
     const left = (await this.read(() => this.rpc.getBalance(account.walletAddress))) - inFlight - amountLamports - NETWORK_FEE_LAMPORTS;
     if (left < 0) throw refuse.insufficient();

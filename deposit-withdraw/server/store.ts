@@ -1,4 +1,4 @@
-// The app database: accounts, sessions and operations in one JSON file, rewritten atomically on
+// The app database: accounts and operations in one JSON file, rewritten atomically on
 // every change. Enough for a demo on one process. Replace it with your own database.
 //
 // It never holds a Recovery Code or a status secret: those stay in the SDK's encrypted storage.
@@ -7,26 +7,29 @@ import { dirname } from "node:path";
 import type { PayoutWindow, TransferResult, TransferUpdate } from "@invisible-labs/sdk/transfer";
 
 export type Account = {
-  /** Random, never shown, never changed: this is the `userId` of every transfer of this person. */
+  /**
+   * The Privy user id (`did:privy:...`). Never shown, never changed: this is the `userId` of every
+   * transfer of this person. Not the wallet address.
+   */
   id: string;
-  name: string;
+  /** The user's embedded Solana wallet, read from Privy when the account was first seen. */
   walletAddress: string;
-  /** The simulated wallet key, encrypted (server/embeddedWallet.ts). */
-  walletSecret: string;
   createdAtMs: number;
 };
 
-export type Session = { tokenHash: string; accountId: string; expiresAtMs: number };
-
 /**
- * One payment signed by the user's wallet in the app. `signed`: it may still land.
- * `confirmed` / `failed`: the chain answered. `not_sent`: its blockhash expired, it can never land.
+ * One payment by the user's wallet. `to_sign`: the server built it and waits for the wallet's
+ * signature. `signed`: it may still land. `confirmed` / `failed`: the chain answered.
+ * `not_sent`: its blockhash expired, it can never land.
  */
 export type Payment = {
-  state: "signed" | "confirmed" | "failed" | "not_sent";
-  signature: string;
+  state: "to_sign" | "signed" | "confirmed" | "failed" | "not_sent";
+  /** The transaction the server built, unsigned (base64): the only bytes this payment may ever be. */
+  unsignedTransaction: string;
+  /** Null until the wallet signed. */
+  signature: string | null;
   /** The signed transaction, kept to send the very same bytes again (never a second payment). */
-  wireTransaction: string;
+  wireTransaction: string | null;
   lastValidBlockHeight: number;
 };
 
@@ -57,7 +60,7 @@ export type Operation = {
   payment: Payment | null;
 };
 
-type Data = { accounts: Account[]; sessions: Session[]; operations: Operation[] };
+type Data = { accounts: Account[]; operations: Operation[] };
 
 const FILE_MODE = 0o600;
 const DIR_MODE = 0o700;
@@ -76,7 +79,7 @@ export class Store {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     // A file that exists but cannot be parsed stops the start: never overwrite it with an empty one.
-    this.data = text === null ? { accounts: [], sessions: [], operations: [] } : (JSON.parse(text) as Data);
+    this.data = text === null ? { accounts: [], operations: [] } : (JSON.parse(text) as Data);
   }
 
   /** On disk when it returns: a temporary file, flushed, renamed over the old one, folder flushed. */

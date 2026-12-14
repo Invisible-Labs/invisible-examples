@@ -20,6 +20,7 @@ export const PRIVATE_DEPOSIT_OFF_HELP = "Turn on to deposit with no direct link 
 export const PRIVATE_WITHDRAW_HELP = "Your SOL arrives with no direct link on Solana between your wallet here and the address you withdraw to.";
 export const PUBLIC_DEPOSIT_HELP = "Send SOL from any wallet. This deposit is public: anyone can see which wallet funded your wallet here.";
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
+const TO_SIGN_TEXT = "Waiting for your signature. Nothing leaves your wallet until you sign.";
 
 export const PAYOUT_WINDOW_LABEL: Record<PayoutWindow, string> = { instant: "Instant", "1h": "1 h", "24h": "24 h", "7d": "7 days" };
 
@@ -31,7 +32,7 @@ export const operationTitle = (operation: OperationView) =>
   operation.kind === "deposit" ? "Private deposit" : operation.private ? "Private withdrawal" : "Withdrawal";
 
 /** Where a refund goes: the wallet that paid the deposit address. */
-const payerWallet = (operation: OperationView) => (operation.kind === "deposit" ? "the wallet you paid from" : "your wallet in this app");
+const payerWallet = (operation: OperationView) => (operation.kind === "deposit" ? "the wallet you paid from" : "your wallet here");
 
 /** The sentence of an operation that has no outcome yet. */
 export function progressText(operation: OperationView): string {
@@ -57,10 +58,11 @@ function awaitingDepositText(operation: OperationView): string {
   return `Waiting for your payment of exactly ${sol(operation.amountLamports)}.`;
 }
 
-/** A private withdraw before its deposit is credited: what the wallet in the app did so far. */
+/** A private withdraw before its deposit is credited: what the user's wallet did so far. */
 function awaitingWithdrawPaymentText(operation: OperationView): string {
   const state = operation.payment?.state ?? null;
   if (state === "signed" || state === "confirmed") return PAYMENT_SENT_TEXT;
+  if (state === "to_sign") return operation.signRequest ? TO_SIGN_TEXT : "The payment was not signed in time. Nothing was sent.";
   const nothingSent = state === null ? "The payment has not left your wallet." : state === "failed" ? "The payment from your wallet failed. Nothing was sent." : "The payment did not go through. Nothing was sent.";
   return operation.canPay ? `${nothingSent} You can pay now.` : `${nothingSent} The time to pay this transfer is over.`;
 }
@@ -69,10 +71,13 @@ function directWithdrawText(operation: OperationView): string {
   const to = shortAddress(operation.destination ?? "");
   const state = operation.payment?.state;
   switch (state) {
+    case "to_sign": return TO_SIGN_TEXT;
     case "signed": return "Withdrawal sent, waiting for confirmation.";
     case "confirmed": return `Done. ${sol(operation.amountLamports)} sent to ${to}.`;
     case "failed": return "This withdrawal failed. Nothing was sent.";
-    case "not_sent": return "This withdrawal did not go through. Check its signature in an explorer before you try again.";
+    case "not_sent": return operation.payment?.signature
+      ? "This withdrawal did not go through. Check its signature in an explorer before you try again."
+      : "This withdrawal was not signed in time. Nothing was sent. Start a new one.";
     case undefined: return NOT_FOLLOWED_TEXT;
     default: return assertNever(state);
   }
@@ -101,6 +106,7 @@ export function statusBadge(operation: OperationView): Badge {
   if (!operation.private) {
     const state = operation.payment?.state;
     switch (state) {
+      case "to_sign": return { label: "To sign", tone: "wait" };
       case "signed": return { label: "Sending", tone: "active" };
       case "confirmed": return { label: "Sent", tone: "good" };
       case "failed": return { label: "Failed", tone: "bad" };
@@ -129,4 +135,4 @@ export function statusBadge(operation: OperationView): Badge {
 
 /** Still moving: the page checks it often. */
 export const isActive = (operation: OperationView) =>
-  operation.private ? operation.outcome === null : operation.payment?.state === "signed";
+  operation.private ? operation.outcome === null : operation.payment?.state === "signed" || operation.payment?.state === "to_sign";

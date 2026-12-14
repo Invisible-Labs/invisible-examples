@@ -1,69 +1,59 @@
-// =================================================================================================
-// DEMO SIGN-IN. REPLACE THIS FILE WITH YOUR OWN AUTHENTICATION.
+// Who is calling: the account behind a Privy access token.
 //
-// A name and no password: typing a name opens that account, for anyone. It only exists so the
-// example has several users, each with a stable id and a wallet. This is why the server refuses to
-// listen anywhere but on this machine (server/config.ts).
+// The browser signs in with Privy and sends its access token with every request. The server
+// verifies it (server/privy.ts) and never trusts anything else the browser says about who it is.
 //
-// What matters for Invisible and must survive your replacement: `account.id` is one private,
-// stable value per person. It is the `userId` of every transfer of that person.
-// =================================================================================================
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { EmbeddedWallets } from "./embeddedWallet.ts";
-import { refuse } from "./errors.ts";
+// What matters for Invisible: `account.id` is the Privy user id, one private, stable value per
+// person. It is the `userId` of every transfer of that person. Never the wallet address.
+import { isAddress } from "@solana/kit";
+import { errorLabel, refuse } from "./errors.ts";
+import { InvalidAccessToken, type PrivyGateway } from "./privy.ts";
 import type { Account, Store } from "./store.ts";
-
-const NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
-const TOKEN_BYTES = 32;
-export const SESSION_MS = 7 * 24 * 60 * 60 * 1_000;
-
-/** Only the hash of a session token is stored: a copy of the data file opens no session. */
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export class Accounts {
   private readonly store: Store;
-  private readonly wallets: EmbeddedWallets;
-  /** Sign-ins run one after the other: two requests with a new name make one account. */
+  private readonly privy: PrivyGateway;
+  /** First visits run one after the other: two requests of a new user make one account. */
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(store: Store, wallets: EmbeddedWallets) {
+  constructor(store: Store, privy: PrivyGateway) {
     this.store = store;
-    this.wallets = wallets;
+    this.privy = privy;
   }
 
-  signIn(name: unknown): Promise<{ account: Account; token: string }> {
+  /** The account of a valid access token. Created at the first request, once the user's wallet exists. */
+  async byAccessToken(accessToken: string | undefined): Promise<Account> {
+    if (!accessToken) throw refuse.signedOut();
+    let userId: string;
+    try {
+      userId = await this.privy.verifyAccessToken(accessToken);
+    } catch (error) {
+      if (error instanceof InvalidAccessToken) throw refuse.signedOut();
+      console.error(`sign-in check failed (${errorLabel(error)})`);
+      throw refuse.signInDown();
+    }
+    return this.store.account(userId) ?? this.firstVisit(userId);
+  }
+
+  private firstVisit(userId: string): Promise<Account> {
     const run = async () => {
-      if (typeof name !== "string" || !NAME_PATTERN.test(name)) throw refuse.badName();
-      const { data } = this.store;
-      let account = data.accounts.find((candidate) => candidate.name === name);
-      if (!account) {
-        const id = randomUUID(); // random: never a name, an email or a wallet address
-        const wallet = await this.wallets.create(id);
-        account = { id, name, walletAddress: wallet.address, walletSecret: wallet.walletSecret, createdAtMs: Date.now() };
-        data.accounts.push(account);
-      }
-      const token = randomBytes(TOKEN_BYTES).toString("base64url");
-      data.sessions = data.sessions.filter((session) => session.expiresAtMs > Date.now());
-      data.sessions.push({ tokenHash: hashToken(token), accountId: account.id, expiresAtMs: Date.now() + SESSION_MS });
+      const known = this.store.account(userId);
+      if (known) return known;
+      // The wallet address comes from Privy, server to server: the browser cannot choose it.
+      const walletAddress = await this.privy.embeddedSolanaWallet(userId).catch((error: unknown) => {
+        console.error(`wallet lookup failed (${errorLabel(error)})`);
+        throw refuse.signInDown();
+      });
+      // Privy creates the wallet right after the first sign-in: the page asks again in a moment.
+      if (walletAddress === null) throw refuse.walletNotReady();
+      if (!isAddress(walletAddress)) throw refuse.signInDown();
+      const account: Account = { id: userId, walletAddress, createdAtMs: Date.now() };
+      this.store.data.accounts.push(account);
       this.store.save();
-      return { account, token };
+      return account;
     };
     const result = this.queue.then(run, run);
     this.queue = result.catch(() => undefined);
     return result;
-  }
-
-  bySession(token: string | undefined): Account | undefined {
-    if (!token) return undefined;
-    const tokenHash = hashToken(token);
-    const session = this.store.data.sessions.find((candidate) => candidate.tokenHash === tokenHash && candidate.expiresAtMs > Date.now());
-    return session && this.store.account(session.accountId);
-  }
-
-  signOut(token: string | undefined): void {
-    if (!token) return;
-    const tokenHash = hashToken(token);
-    this.store.data.sessions = this.store.data.sessions.filter((session) => session.tokenHash !== tokenHash);
-    this.store.save();
   }
 }

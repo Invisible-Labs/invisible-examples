@@ -183,3 +183,8 @@ button.pill:hover { background: var(--line); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Fake mode only: the boxes that stand in for Privy's sign-in and confirmation screens. */
+.overlay { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: var(--space-4); background: var(--backdrop); }
+.fake-privy { width: min(100%, 360px); padding: var(--space-4); border: 1px dashed var(--warning); }
+.fake-privy h2 { font-size: 17px; font-weight: 500; }

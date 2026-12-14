@@ -1,7 +1,7 @@
 // The withdraw screen: amount, outside address, and the Private toggle. On: the server opens a
-// private transfer to that address and the user's wallet in the app pays its deposit address. Off:
-// one direct, public transfer. Either way the server asks nothing more after the confirmation, so
-// the page asks first. A private withdrawal is always instant: no payout window to choose.
+// private transfer to that address and the user's wallet pays its deposit address. Off: one
+// direct, public transfer. Either way the page asks first, then the wallet shows its own
+// confirmation before it signs. A private withdrawal is always instant: no payout window to choose.
 import { useRef, useState, type FormEvent } from "react";
 import type { AppState } from "../shared/api.ts";
 import { PRIVATE_WITHDRAW_HELP } from "./copy.ts";
@@ -11,9 +11,9 @@ import { Block, Icon, PrivateSwitch } from "./ui.tsx";
 const PUBLIC_WITHDRAW_HELP = "Toggle off: one direct transfer. Anyone can see that your wallet here paid this address.";
 
 export type WithdrawInput = { amountSol: string; destination: string; isPrivate: boolean };
-type Props = { state: AppState; busy: boolean; error: string | null; onWithdraw: (input: WithdrawInput) => void };
+type Props = { state: AppState; busy: boolean; /** The wallet's confirmation screen is open. */ signing: boolean; error: string | null; onWithdraw: (input: WithdrawInput) => void };
 
-export function WithdrawTab({ state, busy, error, onWithdraw }: Props) {
+export function WithdrawTab({ state, busy, signing, error, onWithdraw }: Props) {
   const { privateMinLamports: min, privateMaxLamports: max, networkFeeLamports: fee, rentExemptMinLamports: rentMin } = state.limits;
   const balance = state.balanceLamports;
   const [amount, setAmount] = useState("");
@@ -90,7 +90,7 @@ export function WithdrawTab({ state, busy, error, onWithdraw }: Props) {
         </Block>
       )}
       <button className="action" disabled={missing !== null || busy}>
-        {busy ? (isPrivate ? "Verifying the service..." : "Sending...") : (missing ?? (confirming ? "Confirm" : isPrivate ? "Withdraw privately" : "Withdraw"))}
+        {signing ? "Confirm in your wallet..." : busy ? (isPrivate ? "Verifying the service..." : "Preparing...") : (missing ?? (confirming ? "Confirm" : isPrivate ? "Withdraw privately" : "Withdraw"))}
       </button>
       {confirming && !busy && <button type="button" className="action secondary" onClick={() => setConfirming(false)}>Back</button>}
     </form>

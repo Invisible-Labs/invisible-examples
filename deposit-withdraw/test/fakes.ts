@@ -4,7 +4,7 @@
 //   FakeWorld.listen()    a JSON-RPC server that stands in for a Solana RPC endpoint. It decodes
 //                         every transaction it receives, checks its signature, and keeps balances.
 //
-// The server under test is the real one: only these two edges are replaced.
+// The server under test is the real one: only these two edges and Privy (fakePrivy.ts) are replaced.
 import { createPublicKey, randomBytes, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -37,6 +37,10 @@ export const FAKE_ERRORS = {
   weird: () => ({ some: "object" }),
 } as const;
 export type FakeErrorName = keyof typeof FAKE_ERRORS;
+
+/** Extra JSON routes served next to the fake RPC: POST a body, get the answer. A throw answers 400. */
+export type Routes = Record<string, (body: Record<string, never>) => unknown>;
+const HTTP = { ok: 200, badRequest: 400, forbidden: 403 } as const;
 
 type FakeTransfer = { transfer: Transfer; userId: string; last: TransferUpdate | null; result: TransferResult | null; payer: string | null };
 export type ChainSend = { signature: string; from: string; to: string; lamports: number; instructions: number };
@@ -257,7 +261,7 @@ export class FakeWorld {
   private autoPayDeposit(transferId: string): void {
     setTimeout(() => {
       const item = this.items.get(transferId);
-      // Only deposits: a private withdraw is paid by the app wallet through the fake chain.
+      // Only deposits: a private withdraw is paid by the user's wallet through the fake chain.
       if (item && !item.last && !this.sends.some((send) => send.to === item.transfer.depositAddress) && item.transfer.metadata.kind === "deposit") {
         this.payFromOutside(item.transfer.depositAddress, item.transfer.amountLamports);
       }
@@ -269,20 +273,26 @@ export class FakeWorld {
   // ---------------------------------------------------------------------------------------------
 
   /**
-   * Starts the JSON-RPC server on a free port (or `port`) and returns its URL. With `control`, a
-   * POST to /control runs one scripted step (fake-main.ts).
+   * Starts the JSON-RPC server on a free port (or `port`) and returns its URL. `routes` adds JSON
+   * routes next to it: the fake Privy of fakePrivy.ts, the /control of fake-main.ts.
    */
-  async listen(port = 0, control?: (step: Record<string, never>) => unknown): Promise<string> {
+  async listen(port = 0, routes: Routes = {}): Promise<string> {
     this.server = createServer((request, response) => {
       let text = "";
       request.on("data", (chunk) => (text += chunk));
       request.on("end", () => {
-        if (control && request.url === "/control") {
-          response.writeHead(200, { "content-type": "application/json" });
-          return response.end(JSON.stringify(control(JSON.parse(text || "{}") as Record<string, never>)));
+        const route = routes[request.url ?? ""];
+        if (route) {
+          const answer = (status: number, body: unknown) => {
+            response.writeHead(status, { "content-type": "application/json" });
+            response.end(JSON.stringify(body));
+          };
+          return void Promise.resolve()
+            .then(() => route(JSON.parse(text || "{}") as Record<string, never>))
+            .then((body) => answer(HTTP.ok, body), (error: unknown) => answer(HTTP.badRequest, { error: error instanceof Error ? error.message : "error" }));
         }
         if (this.rpcMode === "refuse") {
-          response.writeHead(403, { "content-type": "application/json" });
+          response.writeHead(HTTP.forbidden, { "content-type": "application/json" });
           return response.end('{"jsonrpc":"2.0","error":{"code":403,"message":"Access forbidden"},"id":1}');
         }
         const { id, method, params } = JSON.parse(text) as { id: number; method: string; params: unknown[] };
@@ -336,7 +346,6 @@ export class FakeWorld {
   private sendTransaction(wire: string): string {
     const { messageBytes, signatures } = getTransactionDecoder().decode(Buffer.from(wire, "base64"));
     const message = getCompiledTransactionMessageDecoder().decode(messageBytes);
-    if (message.version === 1) throw new Error("unexpected message version");
     const [payer, signatureBytes] = Object.entries(signatures)[0] as [string, Uint8Array];
     const publicKey = createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(getAddressEncoder().encode(payer as never))]), format: "der", type: "spki" });
     if (!verify(null, Buffer.from(messageBytes), publicKey, signatureBytes)) throw new Error("signature verification failed");

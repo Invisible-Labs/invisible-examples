@@ -6,8 +6,9 @@ const fake = process.argv.includes("--fake");
 const node = process.execPath;
 const children = [
   spawn(node, fake ? ["test/fake-main.ts"] : ["--env-file-if-exists=.env", "server/main.ts"], { stdio: "inherit" }),
-  // The page reads PORT from the same .env, to forward /api to the right place.
-  spawn(node, ["--env-file-if-exists=.env", "node_modules/vite/bin/vite.js"], { stdio: "inherit" }),
+  // The page reads PORT from the same .env, to forward /api to the right place. Only fake mode
+  // forwards /fake-privy (vite.config.ts).
+  spawn(node, ["--env-file-if-exists=.env", "node_modules/vite/bin/vite.js"], { stdio: "inherit", env: { ...process.env, ...(fake && { FAKE_MODE: "1" }) } }),
 ];
 const stopAll = () => children.forEach((child) => child.kill("SIGTERM"));
 // One stops (a configuration error, a busy port): stop the other, and report the failure.

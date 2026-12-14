@@ -1,7 +1,7 @@
 // What the API answers, shared by the server and the page. No secret appears in any of these.
 import type { PayoutWindow, TransferPhase } from "@invisible-labs/sdk/transfer";
 
-export type PaymentState = "signed" | "confirmed" | "failed" | "not_sent";
+export type PaymentState = "to_sign" | "signed" | "confirmed" | "failed" | "not_sent";
 /** Real Mainnet, or the scripted fake of test/. */
 export type Environment = "mainnet" | "fake";
 
@@ -28,9 +28,14 @@ export type OperationView = {
   notFollowed: boolean;
   /** Private deposit: SOL was seen on the deposit address. */
   paymentSeen: boolean;
-  /** Withdrawals: the payment made by the user's wallet in the app. */
-  payment: { state: PaymentState; signature: string } | null;
-  /** Private withdraw whose payment did not leave: it can be sent now. */
+  /** Withdrawals: the payment made by the user's wallet. `signature` is null until the wallet signed. */
+  payment: { state: PaymentState; signature: string | null } | null;
+  /**
+   * The payment waits for the wallet's signature: the unsigned transaction (base64) to hand to
+   * the wallet. The server accepts back only this exact message, signed.
+   */
+  signRequest: { transaction: string } | null;
+  /** Private withdraw with no payment that left or may still leave: a new one can be prepared. */
   canPay: boolean;
 };
 
@@ -41,9 +46,19 @@ export type Limits = {
   rentExemptMinLamports: number;
 };
 
+/** What the page needs before anyone signs in. Nothing here is secret. */
+export type PublicConfig = {
+  environment: Environment;
+  /** The Privy App ID (public). Null in fake mode: the page then uses the fake sign-in of test/. */
+  privyAppId: string | null;
+  /** The Solana RPC endpoint Privy's confirmation screen uses in the browser. */
+  walletRpcUrl: string;
+};
+
 export type AppState = {
   environment: Environment;
-  account: { name: string; walletAddress: string };
+  /** The user's embedded Solana wallet, as Privy reports it to the server. */
+  account: { walletAddress: string };
   /** Read from the chain. Null: the Solana RPC did not answer, nothing is claimed. */
   balanceLamports: number | null;
   limits: Limits;

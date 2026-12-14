@@ -24,7 +24,8 @@ export const refuse = {
   forbidden: refusal(STATUS.forbidden, "forbidden", "This request was refused. Reload the page and try again."),
   badRequest: refusal(STATUS.badRequest, "bad_request", "Something went wrong. Please try again."),
   tooLarge: refusal(STATUS.tooLarge, "bad_request", "Something went wrong. Please try again."),
-  badName: refusal(STATUS.badRequest, "bad_name", "Use 1 to 32 letters, digits, - or _."),
+  signInDown: refusal(STATUS.unavailable, "sign_in_unreachable", "We could not check your sign-in. Try again in a moment."),
+  walletNotReady: refusal(STATUS.conflict, "wallet_not_ready", "Your wallet is being created. This takes a moment."),
   // Also the answer for someone else's transfer: it must look exactly like an unknown one.
   notFound: refusal(STATUS.notFound, "not_found", "Transfer not found."),
   badAddress: refusal(STATUS.badRequest, "bad_address", "This is not a valid Solana address."),
@@ -34,6 +35,8 @@ export const refuse = {
   windowClosed: refusal(STATUS.conflict, "window_closed", "The time to pay this transfer is over. Nothing was sent. Start a new withdrawal."),
   alreadyPaid: refusal(STATUS.conflict, "already_paid", "A payment for this transfer is already on its way. Nothing more was sent."),
   notPayable: refusal(STATUS.conflict, "not_payable", "This transfer cannot be paid now."),
+  notSignable: refusal(STATUS.conflict, "not_signable", "This payment is no longer waiting for your signature. Nothing more was sent."),
+  badSignature: refusal(STATUS.badRequest, "bad_signature", "Your wallet did not sign the expected payment. Nothing was sent. Try again."),
   solanaDown: refusal(STATUS.unavailable, "solana_unreachable", "We could not reach the Solana network. Nothing was sent. Try again in a moment."),
   refundRefused: refusal(STATUS.conflict, "refund_refused", "This transfer cannot be refunded now."),
   refundBusy: refusal(STATUS.unavailable, "refund_busy", "The service is busy or paused. Nothing was refunded yet. Try again later."),

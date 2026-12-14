@@ -1,6 +1,6 @@
 // One deposit or withdrawal, from payment to outcome: what to pay (private deposit), the Recovery
-// Code (once), where it stands, "Pay now" when a withdraw payment never left, and "Cancel and
-// refund" while the transfer is refundable.
+// Code (once), where it stands, "Sign payment" while a withdraw payment waits for the wallet,
+// "Pay now" when none left, and "Cancel and refund" while the transfer is refundable.
 import { useState } from "react";
 import type { OperationView } from "../shared/api.ts";
 import { NOT_FOLLOWED_TEXT, operationTitle, outcomeText, PAYOUT_WINDOW_LABEL, progressText } from "./copy.ts";
@@ -28,12 +28,14 @@ type Props = {
   /** When the state was read: the deposit window counts down from there. */
   readAtMs: number;
   busy: "pay" | "refund" | null;
+  /** The wallet's confirmation screen is open. */
+  signing: boolean;
   note: string | null;
   onPay: () => void;
   onRefund: () => void;
 };
 
-export function OperationDetail({ operation, recoveryCode, readAtMs, busy, note, onPay, onRefund }: Props) {
+export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signing, note, onPay, onRefund }: Props) {
   const request = operation.depositRequest;
   // Fixed at the first render: later polls would move the time by their own delay.
   const [sendBeforeMs] = useState(() => (request ? readAtMs + request.remainingMs : 0));
@@ -68,7 +70,7 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, note,
         <RecoveryCode
           transferId={operation.id} code={recoveryCode}
           summary={`${operationTitle(operation).toLowerCase()} of ${sol(operation.amountLamports)}`}
-          refundTo={operation.kind === "deposit" ? "the wallet you paid from" : "your wallet in this app"}
+          refundTo={operation.kind === "deposit" ? "the wallet you paid from" : "your wallet here"}
         />
       )}
 
@@ -79,16 +81,16 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, note,
             <div><dt>Amount</dt><dd>{sol(operation.amountLamports)}</dd></div>
             {operation.destination && <div><dt>To</dt><dd className="mono" title={operation.destination}>{shortAddress(operation.destination)}</dd></div>}
             {operation.payoutWindow && <div><dt>Payout window</dt><dd>{PAYOUT_WINDOW_LABEL[operation.payoutWindow]}</dd></div>}
-            {operation.payment && <div><dt>Payment</dt><dd><CopyButton text={operation.payment.signature} label="Copy signature" /></dd></div>}
+            {operation.payment?.signature && <div><dt>Payment</dt><dd><CopyButton text={operation.payment.signature} label="Copy signature" /></dd></div>}
             {operation.private && <div><dt>Transfer ID</dt><dd><CopyButton text={operation.id} /></dd></div>}
           </dl>
         </Block>
       )}
 
       {note && <p role="status" className="refund-note">{note}</p>}
-      {operation.canPay && (
-        <button type="button" className="action pay-now" disabled={busy !== null} onClick={onPay}>
-          {busy === "pay" ? "Paying..." : "Pay now"}
+      {(operation.canPay || operation.signRequest) && (
+        <button type="button" className="action pay-now" disabled={busy !== null || signing} onClick={onPay}>
+          {signing ? "Confirm in your wallet..." : busy === "pay" ? "Preparing..." : operation.signRequest ? "Sign payment" : "Pay now"}
         </button>
       )}
       {open && operation.refundable && (
