@@ -6,7 +6,7 @@ services:
     environment:
       API_KEY: ${API_KEY:?set API_KEY (openssl rand -base64 32)}
       STORAGE_KEY: ${STORAGE_KEY:?set STORAGE_KEY (openssl rand -base64 32)}
-      INVISIBLE_NETWORK: ${INVISIBLE_NETWORK:-mainnet}
+      USER_ID_SECRET: ${USER_ID_SECRET:?set USER_ID_SECRET (openssl rand -base64 32)}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
     ports:

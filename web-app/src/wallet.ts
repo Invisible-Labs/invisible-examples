@@ -19,11 +19,10 @@ import type { Wallet, WalletAccount } from "@wallet-standard/base";
 
 const CONNECT = "standard:connect";
 const SIGN_AND_SEND = "solana:signAndSendTransaction";
-const NETWORK = import.meta.env.VITE_INVISIBLE_NETWORK || "mainnet";
-export const SOLANA_CHAIN = `solana:${NETWORK}` as const;
-const PUBLIC_RPC = { mainnet: "https://api.mainnet-beta.solana.com", devnet: "https://api.devnet.solana.com" } as const;
-// Public endpoints are rate limited: set VITE_SOLANA_RPC_URL to your provider in production.
-const rpc = createSolanaRpc(import.meta.env.VITE_SOLANA_RPC_URL || PUBLIC_RPC[NETWORK as keyof typeof PUBLIC_RPC]);
+export const SOLANA_CHAIN = "solana:mainnet";
+const PUBLIC_RPC_URL = "https://api.mainnet-beta.solana.com";
+// The public endpoint is rate limited: set VITE_SOLANA_RPC_URL to your provider in production.
+const rpc = createSolanaRpc(import.meta.env.VITE_SOLANA_RPC_URL || PUBLIC_RPC_URL);
 
 type ConnectFeature = { connect(): Promise<{ accounts: readonly WalletAccount[] }> };
 type SignAndSendFeature = {

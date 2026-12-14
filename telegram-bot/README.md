@@ -5,13 +5,13 @@ Recovery Code, and reports the outcome. One file: [`src/bot.ts`](src/bot.ts).
 
 **Live demo:** _link added once deployed._
 
-> **Real funds.** By default the bot runs on Solana **Mainnet**: users send real SOL (1.5 SOL
-> minimum). Use `INVISIBLE_NETWORK=devnet` (and `@invisible-labs/sdk@devnet`) to test.
+> **Real funds.** The bot runs on Solana **Mainnet**: users send real SOL (1.5 SOL minimum).
 
 ```
 /send <amount SOL> <destination> [instant|1h|24h|7d]
 /status
 /refund [transferId]
+/recover <Recovery Code>
 ```
 
 ## 1. Create the bot (BotFather)
@@ -24,6 +24,7 @@ Recovery Code, and reports the outcome. One file: [`src/bot.ts`](src/bot.ts).
    send - Send SOL privately: /send <amount> <destination> [window]
    status - Transfers of this chat
    refund - Refund an open transfer
+   recover - Refund with a Recovery Code: /recover <code>
    ```
 
 No channel or group id is needed: users talk to the bot in a private chat (or add it to a group).
@@ -65,7 +66,6 @@ The bot polls Telegram: no public URL or open port is needed.
 | `TELEGRAM_BOT_TOKEN` | yes      | BotFather, `/newbot` (section 1)                    |
 | `STORAGE_KEY`        | yes      | `openssl rand -base64 32`, once                     |
 | `USER_ID_SECRET`     | yes      | `openssl rand -base64 32`, once                     |
-| `INVISIBLE_NETWORK`  | no       | `mainnet` (default) or `devnet`                     |
 | `ALLOWED_USER_IDS`   | no       | Comma-separated Telegram user ids; empty = everyone |
 
 Other optional settings: `DATA_DIR` (default `./data`, `/app/data` in the image),
@@ -77,16 +77,22 @@ Other optional settings: `DATA_DIR` (default `./data`, `/app/data` in the image)
 - Keep the `/app/data` volume and back it up: it holds the only server copy of each open
   transfer. The image runs as the unprivileged `node` user (uid 1000): the volume must be writable
   by it. Run one bot per volume.
-- Outside `DEMO_MODE`, the bot refuses to start without `STORAGE_KEY` and `USER_ID_SECRET`, and if
-  its records would not be stored durably.
+- **Keep `USER_ID_SECRET` separate from `STORAGE_KEY`, in the same secret store, and never change
+  it**: it keys the hash of Telegram user ids, and a new value no longer excludes earlier deposits.
+  At least 32 bytes, no surrounding whitespace, never logged.
+- Outside `DEMO_MODE`, the bot refuses to start without `STORAGE_KEY` and `USER_ID_SECRET`, if
+  `USER_ID_SECRET` is too short, and if its records would not be stored durably.
 
 ## How it works
 
 - `/send` calls `createTransfer`, replies with the deposit address, exact amount and deadline, then
   sends the Recovery Code in a separate message. The bot calls `waitForTransfer` and posts `paid`,
   `refunded`, `expired` or `failed`.
-- The Recovery Code lets the user refund the deposit to the sending wallet from the Invisible app if
-  the bot loses its data, until the payout starts. The bot never logs it.
+- `/refund` refunds an open transfer of the chat while it is refundable. `/recover <Recovery Code>`
+  refunds with the code alone, in a private chat only: it works even if the bot lost its data, until
+  the payout is locked.
+  The refund goes back to the sending wallet. The bot never logs the code, and refund errors are
+  answered as plain sentences.
 - A transfer belongs to the chat that created it (`metadata.chatId`, kept locally, never sent).
   `/status` and `/refund` only see that chat's transfers.
 - The SDK keeps nothing on disk by default. The bot turns persistence on (`clientPersistence: true`
@@ -94,8 +100,10 @@ Other optional settings: `DATA_DIR` (default `./data`, `/app/data` in the image)
   id, status secret, Recovery Code and deposit data, encrypted with `STORAGE_KEY` in `DATA_DIR`.
   See [Sync and reconnect](https://docs.invisible.exchange/docs/sdk/sync/).
 - At startup the bot lists active transfers and resumes them, so a crash or restart loses nothing.
-- Each Telegram user id is hashed locally into a batch exclusion id: a user's own deposits never
-  pay that same user.
+- Every transfer carries `userId` = the sender's Telegram user id, hashed locally with
+  `USER_ID_SECRET`: a user's own deposits never pay that same user. A message without a real
+  sender (channel post, anonymous group admin, message sent on behalf of a chat) is refused: the bot
+  never falls back to the chat id, which is shared by every member of a group.
 - Users should deposit from a wallet they control: a refund goes back to the sending address.
 
 ## Serverless variant (Cloudflare Workers)

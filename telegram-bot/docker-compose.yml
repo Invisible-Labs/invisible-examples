@@ -7,7 +7,6 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
       STORAGE_KEY: ${STORAGE_KEY:?set STORAGE_KEY (openssl rand -base64 32)}
       USER_ID_SECRET: ${USER_ID_SECRET:?set USER_ID_SECRET (openssl rand -base64 32)}
-      INVISIBLE_NETWORK: ${INVISIBLE_NETWORK:-mainnet}
       ALLOWED_USER_IDS: ${ALLOWED_USER_IDS:-}
     volumes:
       - bot-data:/app/data # encrypted transfer records: keep this volume and back it up

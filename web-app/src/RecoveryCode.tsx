@@ -1,6 +1,7 @@
-// The Recovery Code of a transfer just created: shown once, with copy and download. It lets the
-// user refund the deposit to the sending wallet from the Invisible app if this page loses its data.
-// It is never logged or sent anywhere by this page.
+// The Recovery Code of a transfer just created: shown once, with copy and download. If this page
+// loses its data, the user pastes it in the Recovery Code form of this same page
+// (RecoveryCodeForm.tsx) to refund the deposit to the wallet it came from.
+// It is never logged by this page.
 import { useState } from "react";
 
 type Props = { transferId: string; code: string; amount: string; destination: string };
@@ -23,7 +24,11 @@ export function RecoveryCode({ transferId, code, amount, destination }: Props) {
   };
   return (
     <div className="recovery">
-      <p><strong>Recovery Code</strong>: keep it. If this page loses its data, paste it in the Invisible app to refund your deposit to the sending wallet (possible until the payout starts). Shown once.</p>
+      <p><strong>Your Recovery Code.</strong> Save it now. It is shown only once.</p>
+      <p className="muted">
+        If this page loses your transfer, paste this code in "Refund with a Recovery Code" below to get your deposit back to the wallet you paid from, until its payout is locked. After that, a refund is no longer possible.
+      </p>
+      <p className="muted">It cannot send your SOL anywhere else. Do not share it: anyone with it can cancel your transfer.</p>
       <code className="recovery-code">{code}</code>
       <div className="row">
         <button type="button" onClick={copy}>{copied ? "Copied" : "Copy"}</button>

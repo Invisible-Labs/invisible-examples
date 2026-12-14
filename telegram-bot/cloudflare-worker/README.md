@@ -1,9 +1,8 @@
 # Telegram bot on Cloudflare Workers
 
-> **Real funds.** By default the bot runs on Solana **Mainnet**: deposits are real SOL (1.5 SOL
-> minimum). Set `INVISIBLE_NETWORK` to `devnet` (and install `@invisible-labs/sdk@devnet`) to test.
+> **Real funds.** The bot runs on Solana **Mainnet**: deposits are real SOL (1.5 SOL minimum).
 
-The same bot as [the Node version](..) (`/send`, `/status`, `/refund`, Recovery Code
+The same bot as [the Node version](..) (`/send`, `/status`, `/refund`, `/recover`, Recovery Code
 message), built for Cloudflare Workers: no server, no disk, no long-running process.
 
 - Telegram calls the Worker over a **webhook** (grammY `webhookCallback`, `cloudflare-mod`).
@@ -18,6 +17,11 @@ message), built for Cloudflare Workers: no server, no disk, no long-running proc
   restarts it anyway, the next alarm (or the next Telegram update) restarts watching from the stored
   record. Messages already sent are recorded, so a restart does not repeat them.
 - The Recovery Code is sent once, in its own message, and never logged or stored in clear.
+  `/recover <Recovery Code>` refunds with the code alone, even if the records were lost, until the
+  payout is locked.
+- Every transfer carries `userId` = the sender's Telegram user id, hashed locally with
+  `USER_ID_SECRET`: a user's own deposits never pay that same user. A message without a real
+  sender is refused; the bot never falls back to the chat id.
 - **Private chats only**: in a group, every member would see the Recovery Code and could refund.
   A transfer belongs to the chat that created it. At most 2 open transfers per chat, including
   transfers still being created (quick repeated `/send` cannot pass the limit).
@@ -88,8 +92,7 @@ Docker do not need any of this.
 | `TELEGRAM_BOT_TOKEN`      | secret | required  | Token from BotFather                                     |
 | `TELEGRAM_WEBHOOK_SECRET` | secret | required  | 1-256 chars `A-Z a-z 0-9 _ -`, same as `secret_token`    |
 | `STORAGE_KEY`             | secret | required  | 32 random bytes, base64. Encrypts the records. Never change it |
-| `USER_ID_SECRET`          | secret | required  | 32+ random bytes. Keys the hash of Telegram user ids. Never change it |
-| `INVISIBLE_NETWORK`       | var    | `mainnet` | `mainnet` or `devnet`, matching the installed SDK tag    |
+| `USER_ID_SECRET`          | secret | required  | 32+ random bytes, separate from `STORAGE_KEY`. Keys the hash of Telegram user ids. Never change it |
 | `ALLOWED_USER_IDS`        | var    | empty     | Comma-separated Telegram user ids; empty lets everyone in |
 | `TELEGRAM_API_ROOT`       | var    | empty     | Another Bot API server; empty uses `api.telegram.org`    |
 
