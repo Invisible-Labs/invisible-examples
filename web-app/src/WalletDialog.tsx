@@ -29,9 +29,14 @@ export function WalletDialog({ wallet, open, onClose }: Props) {
     if (!open && element.open) element.close();
   }, [open]);
 
+  // On opening and on "Change wallet", start on the first wallet of the list.
+  useEffect(() => {
+    if (open) dialog.current?.querySelector<HTMLElement>(".wallet-list button, .wallet-list a")?.focus();
+  }, [open, picking]);
+
   const close = () => {
     setPicking(false);
-    wallet.clearError();
+    wallet.cancel();
     onClose();
   };
   const pick = async (target: Wallet) => {
@@ -39,15 +44,11 @@ export function WalletDialog({ wallet, open, onClose }: Props) {
   };
 
   const showAccount = connected && !picking;
-  const lastUsed = rememberedWalletName();
+  const lastUsed = open ? rememberedWalletName() : null;
   return (
-    <dialog
-      ref={dialog}
-      className="wallet-dialog"
-      aria-labelledby="wallet-dialog-title"
-      onClose={close}
-      onClick={(event) => event.target === dialog.current && close() /* click on the backdrop */}
-    >
+    // The <dialog> has no padding: a click whose target is the dialog itself is on the backdrop.
+    <dialog ref={dialog} className="wallet-dialog" aria-labelledby="wallet-dialog-title" onClose={close} onClick={(event) => event.target === dialog.current && close()}>
+      <div className="dialog-body">
       <div className="dialog-head">
         <h2 id="wallet-dialog-title">{showAccount ? "Wallet" : "Connect a wallet"}</h2>
         <button type="button" className="icon-button" aria-label="Close" onClick={close}><Icon name="close" /></button>
@@ -88,7 +89,7 @@ export function WalletDialog({ wallet, open, onClose }: Props) {
           <ul className="wallet-list">
             {INSTALL_LINKS.map((link) => (
               <li key={link.name}>
-                <a href={link.url} target="_blank" rel="noopener noreferrer">
+                <a href={link.url} target="_blank" rel="noopener noreferrer" aria-label={`Install ${link.name} (opens a new tab)`}>
                   <span className="wallet-icon" aria-hidden="true">{link.name.slice(0, 1)}</span>
                   <span className="wallet-name">{link.name}</span>
                   <span className="wallet-note">Install</span>
@@ -99,6 +100,7 @@ export function WalletDialog({ wallet, open, onClose }: Props) {
         </>
       )}
       {error && <p role="alert" className="error">{error}</p>}
+      </div>
     </dialog>
   );
 }
@@ -107,7 +109,10 @@ export function WalletDialog({ wallet, open, onClose }: Props) {
 export function WalletButton({ wallet, onOpen }: { wallet: ReturnType<typeof useWallet>; onOpen: () => void }) {
   const { connected } = wallet;
   return (
-    <button type="button" className="pill wallet-button" aria-haspopup="dialog" onClick={onOpen}>
+    <button
+      type="button" className="pill wallet-button" aria-haspopup="dialog" onClick={onOpen}
+      aria-label={connected ? `Wallet: ${connected.wallet.name}, ${shortAddress(connected.account.address)}` : undefined}
+    >
       {connected ? (
         <>
           <WalletIcon wallet={connected.wallet} />

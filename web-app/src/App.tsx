@@ -5,7 +5,7 @@
 import { createTransfer, depositWindowRemainingMs, listTransfers, waitForTransfer } from "@invisible-labs/sdk/transfer";
 import { useEffect, useRef, useState } from "react";
 import { clientPromise, useConnectionStatus } from "./client.ts";
-import { createErrorText, LOAD_FAILED_TEXT, PAYMENT_UNSURE_TEXT, statusBadge, type Progress } from "./copy.ts";
+import { createErrorText, LOAD_FAILED_TEXT, NOT_FOLLOWED_BADGE, PAYMENT_UNSURE_TEXT, statusBadge, type Progress } from "./copy.ts";
 import { RecoveryCodeForm } from "./RecoveryCodeForm.tsx";
 import { refundStoredTransfer, refundWithRecoveryCode } from "./refund.ts";
 import { SendForm, type SendInput } from "./SendForm.tsx";
@@ -39,10 +39,9 @@ export function App() {
     setRows((all) => (all[id] ? { ...all, [id]: { ...all[id], ...patch } } : all));
 
   async function watch(id: string) {
-    const client = await clientPromise;
     update(id, { notFollowed: false });
     try {
-      const result = await waitForTransfer(client, id, {
+      const result = await waitForTransfer(await clientPromise, id, {
         onUpdate: (u) => update(id, { progress: u, refundable: u.refundable }),
       });
       update(id, { result, refundable: false });
@@ -52,17 +51,18 @@ export function App() {
     }
   }
 
-  // Every stored transfer: terminal ones are listed, active ones resumed and shown first.
+  // Every stored transfer: terminal ones are listed, active ones resumed and opened.
   useEffect(() => {
     void clientPromise
       .then((client) => listTransfers(client))
       .then((records) => {
-        setRows(Object.fromEntries(records.map((r) => [r.transfer.transferId, {
+        const stored = Object.fromEntries(records.map((r): [string, Row] => [r.transfer.transferId, {
           transfer: r.transfer,
           progress: r.last ?? NOT_STARTED,
           result: r.result,
           refundable: !r.result && Boolean(r.last?.refundable),
-        }])));
+        }]));
+        setRows((all) => ({ ...stored, ...all })); // a transfer created meanwhile keeps its row
         const active = records.filter((r) => !r.result);
         for (const r of active) void watch(r.transfer.transferId);
         const only = active.length === 1 ? active[0] : undefined;
@@ -73,7 +73,8 @@ export function App() {
   }, []);
 
   async function send(input: SendInput) {
-    if (sending.current) return; // a second click before the next render
+    // Create only when the payer is ready (each open transfer holds a shared slot), and once.
+    if (sending.current || !wallet.connected) return;
     sending.current = true;
     setError(null);
     setBusy(true);
@@ -129,7 +130,15 @@ export function App() {
   }
 
   const open = view.name === "transfer" ? rows[view.id] : undefined;
-  const badge = open && statusBadge(open.progress, open.result);
+  const badge = open && (open.notFollowed && !open.result ? NOT_FOLLOWED_BADGE : statusBadge(open.progress, open.result));
+  // Move keyboard and screen-reader focus to the title of the view just opened.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const viewKey = view.name === "transfer" ? view.id : view.name;
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) firstView.current = false;
+    else heading.current?.focus();
+  }, [viewKey]);
   const title = view.name === "send" ? "Private transfer" : view.name === "recover" ? "Recover with a code" : open ? "Transfer" : "Your transfers";
   const go = (next: View) => {
     setError(null);
@@ -145,12 +154,12 @@ export function App() {
 
       <main className="card">
         <div className="card-head">
-          <h1>
+          <div className="card-title">
             {view.name !== "send" && (
-              <button type="button" className="icon-button" aria-label="Back to a new transfer" onClick={() => go({ name: "send" })}><Icon name="back" /></button>
+              <button type="button" className="icon-button" aria-label="New transfer" onClick={() => go({ name: "send" })}><Icon name="back" /></button>
             )}
-            {title}
-          </h1>
+            <h1 ref={heading} tabIndex={-1}>{title}</h1>
+          </div>
           {badge ? (
             <span className="badge" data-tone={badge.tone}>{badge.label}</span>
           ) : attested ? (
@@ -168,14 +177,12 @@ export function App() {
         ) : view.name !== "send" && view.name !== "recover" ? (
           <TransferList rows={Object.values(rows).reverse()} onOpen={(id) => go({ name: "transfer", id })} />
         ) : null}
-        <div hidden={view.name !== "recover"}>
-          <RecoveryCodeForm onRefund={(recoveryCode) => refundWithRecoveryCode(clientPromise, recoveryCode)} />
-        </div>
+        {view.name === "recover" && <RecoveryCodeForm onRefund={(recoveryCode) => refundWithRecoveryCode(clientPromise, recoveryCode)} />}
       </main>
 
       <nav className="links" aria-label="Pages">
         {view.name !== "send" && <button type="button" onClick={() => go({ name: "send" })}>New transfer</button>}
-        {(view.name !== "transfers" || open) && <button type="button" onClick={() => go({ name: "transfers" })}>Your transfers</button>}
+        {view.name !== "transfers" && <button type="button" onClick={() => go({ name: "transfers" })}>Your transfers</button>}
         {view.name !== "recover" && <button type="button" onClick={() => go({ name: "recover" })}>Recover with a code</button>}
       </nav>
       <p className="footnote">Solana Mainnet. Transfers move real SOL.</p>

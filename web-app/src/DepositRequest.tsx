@@ -61,7 +61,7 @@ export function DepositRequest({ transfer, paidWith, payBusy, payUnsure, walletC
     <>
       <Block
         label="Send exactly"
-        aside={<span className="help">Before {localTime(sendBeforeMs)} · <span role="timer" className="mono">{countdown(remaining)}</span></span>}
+        aside={<span className="help">Before {localTime(sendBeforeMs)} · <span role="timer" className="mono" aria-label="Time left">{countdown(remaining)}</span></span>}
       >
         <div className="field-row">
           <strong className="amount">{amount} <small>SOL</small></strong>
@@ -74,18 +74,21 @@ export function DepositRequest({ transfer, paidWith, payBusy, payUnsure, walletC
           <CopyButton text={transfer.depositAddress} label="Copy" />
         </div>
       </Block>
-      <Block>
-        <div className="pay">
-          <img className="qr" src={qr} alt="QR code of this payment for a mobile wallet" data-uri={uri} width={QR_SIZE_PX} height={QR_SIZE_PX} />
-          <div>
-            <p>Scan with a mobile wallet, or pay below.</p>
-            <p className="help">Send from a wallet you own, not an exchange: a refund goes back to the sending wallet.</p>
-          </div>
-        </div>
-      </Block>
       <button type="button" className="action pay-button" disabled={payBusy} onClick={onPay}>
         {payBusy ? "Confirm in your wallet..." : walletConnected ? "Pay with wallet" : "Connect wallet"}
       </button>
+      {/* Hidden while the wallet prompt is open: scanning it too would pay twice. */}
+      {!payBusy && (
+        <Block>
+          <div className="pay">
+            <img className="qr" src={qr} alt="QR code of this payment for a mobile wallet" data-uri={uri} width={QR_SIZE_PX} height={QR_SIZE_PX} />
+            <div>
+              <p>Or scan with a mobile wallet.</p>
+              <p className="help">Send from a wallet you own, not an exchange: a refund goes back to the sending wallet.</p>
+            </div>
+          </div>
+        </Block>
+      )}
     </>
   );
 }

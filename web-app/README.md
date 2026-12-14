@@ -67,11 +67,13 @@ browser user ID below needs a secure context.
   `solana:signAndSendTransaction` is listed, including one installed while the page is open.
   [`src/useWallet.ts`](src/useWallet.ts) keeps the connected account, follows account changes
   (`standard:events`), remembers the **name** of the last wallet in `localStorage` and reconnects it
-  after a reload with `connect({ silent: true })`, which never opens a prompt.
+  after a reload with `connect({ silent: true })`, which must not open a prompt.
   [`src/WalletDialog.tsx`](src/WalletDialog.tsx) is the button and its native `<dialog>`: wallet
   list, or the account with **Change wallet** and **Disconnect**, or install links when no wallet
   is detected. The deposit is a plain System Program transfer of exactly `amountLamports`, built
   with `@solana/kit`.
+- **Send privately** needs a connected wallet: a transfer is created only when the payer is ready,
+  because each open transfer holds a shared slot. The QR code remains for paying from a phone.
 - Paying: the button ignores a double click and rechecks the deposit window. If the wallet fails
   without a clear refusal, the page hides the button and the QR code instead of inviting a second
   payment (a second payment is not credited). This guard lives in memory only: for production, also
@@ -83,8 +85,8 @@ browser user ID below needs a secure context.
   No `reference` or `memo`: both would put a public marker on the deposit transaction.
 - The QR code and the pay button disappear when `depositWindowRemainingMs` reaches 0 (the SDK keeps a
   5 minute margin before the deadline); the page then asks to create a new transfer.
-- [`src/RecoveryCode.tsx`](src/RecoveryCode.tsx) shows the Recovery Code once, right after
-  creation, with **Copy** and **Download**. With it the user can refund the deposit to the sending
+- [`src/RecoveryCode.tsx`](src/RecoveryCode.tsx) shows the Recovery Code right after
+  creation (never again after a reload), with **Copy** and **Download**. With it the user can refund the deposit to the sending
   wallet from **Recover with a code** on this page, until the payout is locked. The page never logs it.
 - [`src/style.css`](src/style.css): one plain CSS file, colours and spacing as custom properties at
   the top. Geist is bundled with the page (`@fontsource-variable/geist`): no font CDN, no

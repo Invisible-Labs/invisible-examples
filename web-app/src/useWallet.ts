@@ -41,12 +41,12 @@ export function useWallet() {
 
   // Follow the account chosen inside the wallet; drop the connection when it has none left or
   // when the wallet is removed.
-  const wallet = connected?.wallet;
   useEffect(() => {
-    if (!wallet) return;
+    if (!connected) return;
+    const { wallet, account } = connected;
     if (!wallets.includes(wallet)) return setConnected(null);
-    return onAccountChange(wallet, (account) => setConnected(account ? { wallet, account } : null));
-  }, [wallet, wallets]);
+    return onAccountChange(wallet, account, (next) => setConnected(next ? { wallet, account: next } : null));
+  }, [connected, wallets]);
 
   /** Resolves `true` once the chosen wallet is connected. */
   async function connect(target: Wallet): Promise<boolean> {
@@ -68,6 +68,13 @@ export function useWallet() {
     }
   }
 
+  /** Gives up a wallet prompt that is still open (the dialog was closed): its answer is ignored. */
+  function cancel() {
+    choice.current++;
+    setConnecting(null);
+    setError(null);
+  }
+
   function disconnect() {
     choice.current++;
     if (connected) void disconnectWallet(connected.wallet);
@@ -77,5 +84,5 @@ export function useWallet() {
     setError(null);
   }
 
-  return { wallets, connected, connecting, error, connect, disconnect, clearError: () => setError(null) };
+  return { wallets, connected, connecting, error, connect, cancel, disconnect };
 }

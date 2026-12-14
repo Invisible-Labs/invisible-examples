@@ -62,12 +62,20 @@ export async function connectWallet(wallet: Wallet, options: { silent?: boolean 
   const feature = wallet.features[CONNECT] as ConnectFeature;
   if (options.silent) {
     const accounts = await feature.connect({ silent: true }).then((r) => r.accounts, () => []);
-    return accounts[0] ?? null;
+    return pickAccount(accounts);
   }
-  const { accounts } = await feature.connect();
-  const account = accounts[0];
+  const account = pickAccount((await feature.connect()).accounts);
   if (!account) throw new Error(`${wallet.name} returned no account`);
   return account;
+}
+
+/**
+ * A multi-chain wallet can list accounts of other chains: take a Solana Mainnet one. `current` is
+ * kept while the wallet still lists it, so adding an account in the wallet does not switch it.
+ */
+function pickAccount(accounts: readonly WalletAccount[], current?: WalletAccount): WalletAccount | null {
+  const usable = accounts.filter((a) => a.chains.includes(SOLANA_CHAIN));
+  return usable.find((a) => a.address === current?.address) ?? usable[0] ?? null;
 }
 
 /** Asks the wallet to forget this site when it supports it. Never throws. */
@@ -76,12 +84,16 @@ export async function disconnectWallet(wallet: Wallet): Promise<void> {
   await feature?.disconnect().catch(() => undefined);
 }
 
-/** Follows the account picked inside the wallet (switch, lock, disconnect). `null`: no account left. */
-export function onAccountChange(wallet: Wallet, onChange: (account: WalletAccount | null) => void): () => void {
+/** Follows the accounts the wallet shares (switch, lock, disconnect). `null`: no account left. */
+export function onAccountChange(
+  wallet: Wallet,
+  current: WalletAccount,
+  onChange: (account: WalletAccount | null) => void,
+): () => void {
   const feature = wallet.features[EVENTS] as EventsFeature | undefined;
   if (!feature) return () => undefined;
   return feature.on("change", ({ accounts }) => {
-    if (accounts) onChange(accounts[0] ?? null);
+    if (accounts) onChange(pickAccount(accounts, current));
   });
 }
 
@@ -131,9 +143,12 @@ export async function sendDeposit(wallet: Wallet, account: WalletAccount, transa
 }
 
 const USER_REJECTED_CODE = 4001; // EIP-1193 code most wallets reuse
-/** True only when the wallet says the user declined: nothing was sent. Any other error may hide a sent payment. */
+/**
+ * True only when the wallet says the user declined: nothing was sent. Kept strict on purpose: any
+ * other error (even one that says "cancelled") may hide a payment that was sent.
+ */
 export function isWalletRejection(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const { code, message } = error as { code?: unknown; message?: unknown };
-  return code === USER_REJECTED_CODE || (typeof message === "string" && /reject|declin|denied|cancel/i.test(message));
+  return code === USER_REJECTED_CODE || (typeof message === "string" && /user (rejected|declined|denied|cancell?ed)/i.test(message));
 }

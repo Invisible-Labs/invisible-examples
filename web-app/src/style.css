@@ -15,6 +15,10 @@
   --warning: #c8900e;
   --danger: #ff686c;
   --paper: #f5f5f8;
+  --ultraviolet-hover: #5f33f0;
+  --line-field: #5c5d60;
+  --qr-paper: #fff;
+  --backdrop: rgb(10 10 13 / 0.7);
 
   --radius-card: 24px;
   --radius-block: 16px;
@@ -57,6 +61,7 @@ button { cursor: pointer; border: 0; background: none; }
 button:disabled { cursor: default; }
 :focus-visible { outline: 2px solid var(--blacklight); outline-offset: 2px; }
 [hidden] { display: none !important; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .mono, code { font-family: var(--font-mono); font-size: 0.9em; }
 .help, .footnote, .empty { color: var(--text-muted); font-size: 13px; }
@@ -73,7 +78,9 @@ button:disabled { cursor: default; }
 /* The card and its inner blocks. */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-2); display: grid; gap: var(--space-2); }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-2) var(--space-2) var(--space-1); min-height: 40px; }
-.card-head h1 { font-size: 15px; font-weight: 500; display: flex; align-items: center; gap: var(--space-2); }
+.card-title { display: flex; align-items: center; gap: var(--space-2); }
+.card-head h1 { font-size: 15px; font-weight: 500; border-radius: var(--space-1); }
+.card-head h1:focus { outline: none; }
 .stack { display: grid; gap: var(--space-2); }
 .block { background: var(--block); border-radius: var(--radius-block); padding: var(--space-4); display: grid; gap: var(--space-3); min-width: 0; }
 .block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: var(--text-secondary); }
@@ -85,7 +92,7 @@ button:disabled { cursor: default; }
 .amount-input, .amount { font-size: 40px; line-height: 1.1; font-weight: 400; letter-spacing: -0.03em; }
 .amount small { font-size: 17px; color: var(--text-muted); letter-spacing: 0; }
 .text-input { font-size: 15px; padding: var(--space-2) 0; }
-.text-input::placeholder { color: var(--text-muted); }
+.text-input::placeholder { color: var(--text-muted); font-family: var(--font-sans); }
 .address, .recovery-code { word-break: break-all; user-select: all; color: var(--text); }
 .recovery-code { background: var(--card); border-radius: var(--radius-control); padding: var(--space-3); }
 
@@ -110,12 +117,12 @@ button.pill:hover { background: var(--line); }
 .segmented label { position: relative; }
 .segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
 .segmented span { display: flex; align-items: center; justify-content: center; gap: var(--space-1); padding: var(--space-2); border-radius: var(--radius-pill); color: var(--text-muted); font-weight: 500; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
-.segmented input:checked + span { background: var(--control); color: var(--text); }
+.segmented input:checked + span { background: var(--control); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-field); }
 .segmented input:focus-visible + span { outline: 2px solid var(--blacklight); outline-offset: 2px; }
 
 /* The one big action of each screen. */
 .action { width: 100%; padding: var(--space-4); border-radius: var(--radius-block); background: var(--ultraviolet); color: var(--paper); font-size: 17px; font-weight: 500; transition: background var(--fast) var(--ease), transform var(--fast) var(--ease); }
-.action:hover:not(:disabled) { background: #7c54ff; }
+.action:hover:not(:disabled) { background: var(--ultraviolet-hover); }
 .action:active:not(:disabled) { transform: scale(0.99); }
 .action:disabled { background: var(--ultraviolet-dim); color: var(--blacklight); }
 .action.secondary { background: var(--block); color: var(--text); }
@@ -124,7 +131,7 @@ button.pill:hover { background: var(--line); }
 /* Deposit. */
 .pay { display: flex; gap: var(--space-4); align-items: center; }
 .pay > div { display: grid; gap: var(--space-2); }
-.qr { background: #fff; border-radius: var(--radius-control); image-rendering: pixelated; flex: none; }
+.qr { background: var(--qr-paper); border-radius: var(--radius-control); image-rendering: pixelated; flex: none; }
 
 /* Status. */
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); font-size: 13px; color: var(--text-muted); }
@@ -158,9 +165,9 @@ button.pill:hover { background: var(--line); }
 /* Wallet button and dialog. */
 .wallet-icon { width: 24px; height: 24px; border-radius: 6px; flex: none; display: inline-grid; place-items: center; background: var(--control); color: var(--text-secondary); font-size: 13px; font-weight: 500; object-fit: cover; }
 .wallet-button .wallet-icon { width: 20px; height: 20px; }
-.wallet-dialog { width: min(360px, calc(100vw - 2 * var(--space-4))); background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-card); padding: var(--space-4); }
-.wallet-dialog[open] { display: grid; gap: var(--space-3); }
-.wallet-dialog::backdrop { background: rgb(10 10 13 / 0.7); }
+.wallet-dialog { width: min(360px, calc(100vw - 2 * var(--space-4))); background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 0; }
+.dialog-body { display: grid; gap: var(--space-3); padding: var(--space-4); }
+.wallet-dialog::backdrop { background: var(--backdrop); }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; }
 .dialog-head h2 { font-size: 15px; font-weight: 500; }
 .wallet-list { max-height: 50vh; overflow-y: auto; margin: 0 calc(-1 * var(--space-2)); }

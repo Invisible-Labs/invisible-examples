@@ -30,8 +30,10 @@ const STEPS = ["Payment", "Matching", "Delivery"] as const;
 /** How many steps are done: the happy path only. Refunds and failures show a sentence instead. */
 function stepsDone(row: Row): number | null {
   if (row.result) return row.result.outcome === "paid" ? STEPS.length : null;
+  if (row.notFollowed) return null;
   if (row.progress.phase === "awaiting_deposit") return 0;
-  if (row.progress.phase === "processing") return row.progress.paidLamports > 0 ? 2 : 1;
+  // Matched once a payout deadline is known or a first part was sent.
+  if (row.progress.phase === "processing") return row.progress.paidLamports > 0 || row.progress.payoutDeadlineMs !== null ? 2 : 1;
   return null;
 }
 
@@ -51,7 +53,9 @@ export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAga
         {done !== null && (
           <ol className="steps">
             {STEPS.map((step, index) => (
-              <li key={step} data-state={index < done ? "done" : index === done ? "current" : "todo"} aria-current={index === done ? "step" : undefined}>{step}</li>
+              <li key={step} data-state={index < done ? "done" : index === done ? "current" : "todo"} aria-current={index === done ? "step" : undefined}>
+                <span>{index < done && <span aria-hidden="true">{"\u2713 "}</span>}{step}{index < done && <span className="visually-hidden"> (done)</span>}</span>
+              </li>
             ))}
           </ol>
         )}
@@ -72,14 +76,15 @@ export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAga
       )}
       {row.payNote && awaiting && !row.paidWith && <p role="alert" className="error">{row.payNote}</p>}
 
-      <Block>
+      {/* While the deposit is awaited, the request above already shows what matters. */}
+      {!awaiting && <Block>
         <dl className="details">
           <div><dt>Amount</dt><dd>{sol(transfer.amountLamports)}</dd></div>
           <div><dt>To</dt><dd className="mono" title={transfer.destination}>{shortAddress(transfer.destination)}</dd></div>
           <div><dt>Payout window</dt><dd>{PAYOUT_WINDOW_LABEL[transfer.payoutWindow]}</dd></div>
           <div><dt>Transfer ID</dt><dd><CopyButton text={transfer.transferId} label="Copy" /></dd></div>
         </dl>
-      </Block>
+      </Block>}
 
       {row.refundNote && !result && <p role="status" className="refund-note">{row.refundNote}</p>}
       {!result && row.refundable && (

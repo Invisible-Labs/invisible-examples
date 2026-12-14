@@ -55,7 +55,8 @@ export function SendForm({ walletConnected, busy, error, onConnectWallet, onSend
         </div>
       </Block>
       <div className="arrow" aria-hidden="true"><Icon name="down" /></div>
-      <Block label={<label htmlFor="destination">To</label>} help="One you have never used is best.">
+      {/* A long address is cut by the field: once valid it is shown in full, to be checked before sending. */}
+      <Block label={<label htmlFor="destination">To</label>} help={isAddress(to) ? <code className="address">{to}</code> : "One you have never used is best."}>
         <div className="field-row">
           <input
             id="destination" name="destination" ref={destinationInput} className="text-input mono" placeholder="Enter wallet address"

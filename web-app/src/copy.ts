@@ -8,13 +8,19 @@ import {
   type TransferResult,
   type TransferUpdate,
 } from "@invisible-labs/sdk/transfer";
+import { REFUND_TEXT } from "./refund.ts";
 import { lamportsToSolString } from "./solanaPay.ts";
 
 export const sol = (lamports: number) => `${lamportsToSolString(lamports)} SOL`;
 export const localTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** A payout deadline can be days away: "18:30" today, "Tue 18:30" otherwise. */
+const localDayAndTime = (ms: number) =>
+  new Date(ms).toDateString() === new Date().toDateString()
+    ? localTime(ms)
+    : new Date(ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 export const AMOUNT_RANGE_TEXT = `From ${lamportsToSolString(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${sol(MAX_ENTRY_AMOUNT_LAMPORTS)}`;
-export const GENERIC_ERROR_TEXT = "Something went wrong. Please try again.";
+export const NOT_FOLLOWED_BADGE: Badge = { label: "Not checked", tone: "quiet" };
 export const NOT_FOLLOWED_TEXT = "We could not check this transfer. Your funds are not affected.";
 export const LOAD_FAILED_TEXT = "We could not load your transfers. Reload the page to try again.";
 export const WINDOW_CLOSED_TEXT = "This deposit window has closed. Do not send anything to this address. Start a new transfer.";
@@ -43,7 +49,7 @@ export function progressText(progress: Progress, amountLamports: number): string
     case "processing":
       if (progress.paidLamports > 0) return `${lamportsToSolString(progress.paidLamports)} of ${sol(amountLamports)} sent.`;
       if (progress.payoutDeadlineMs === null) return "Payment received. It will be sent once matched; this can take a while when activity is low.";
-      return `Payment received. Expected by ${localTime(progress.payoutDeadlineMs)}.`;
+      return `Payment received. Expected by ${localDayAndTime(progress.payoutDeadlineMs)}.`;
     case "refunding":
       return "Refund in progress to the wallet you paid from.";
     default:
@@ -95,5 +101,5 @@ export function createErrorText(error: unknown): string {
   if (error instanceof CommandError && error.code === "RETRYABLE_BUSY") return "The service is busy or paused. Nothing was started. Try again later.";
   if (error instanceof AttestationError) return "We could not verify the service. Nothing was sent.";
   if (error instanceof TransportError) return "We could not open a secure connection. Please try again later.";
-  return GENERIC_ERROR_TEXT;
+  return REFUND_TEXT.generic;
 }

@@ -1,4 +1,4 @@
-// The Recovery Code of a transfer just created: shown once, with copy and download. If this page
+// The Recovery Code of a transfer just created: shown until the page reloads, with copy and download. If this page
 // loses its data, the user pastes it in "Recover with a code" on this same page
 // (RecoveryCodeForm.tsx) to refund the deposit to the wallet it came from.
 // It is never logged by this page.
@@ -16,16 +16,15 @@ export function RecoveryCode({ transferId, code, amount, destination }: Props) {
     URL.revokeObjectURL(link.href);
   };
   return (
-    <Block label="Your Recovery Code" aside={<span className="badge" data-tone="wait">Shown only once</span>}>
+    <Block label="Your Recovery Code" aside={<span className="badge" data-tone="wait">Save it now</span>}>
       <code className="recovery-code">{code}</code>
       <div className="row">
         <CopyButton text={code} />
         <button type="button" className="pill" onClick={download}>Download</button>
       </div>
       <p className="help">
-        Save it now. If this page loses your transfer, "Recover with a code" uses it to send your deposit back to the wallet you paid from, until the payout is locked.
+        Not shown again after a reload. With "Recover with a code", it sends your deposit back to the wallet you paid from, until the payout is locked. It cannot send your SOL anywhere else. Do not share it: anyone with it can cancel your transfer.
       </p>
-      <p className="help">It cannot send your SOL anywhere else. Do not share it: anyone with it can cancel your transfer.</p>
     </Block>
   );
 }
