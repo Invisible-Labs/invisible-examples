@@ -19,7 +19,7 @@ import { WalletButton, WalletDialog } from "./WalletDialog.tsx";
 
 type View = { name: "send" } | { name: "transfers" } | { name: "transfer"; id: string } | { name: "recover" };
 const NOT_STARTED: Progress = { phase: "awaiting_deposit", paidLamports: 0, payoutDeadlineMs: null };
-const PAY_NOT_PREPARED_TEXT = "We could not prepare the payment. Nothing was sent. Try again.";
+const PAY_NOT_PREPARED_TEXT = "We could not reach the Solana network to prepare the payment. Nothing was sent. Try again in a moment.";
 const PAY_CANCELLED_TEXT = "Payment cancelled in the wallet. Nothing was sent.";
 
 export function App() {
@@ -106,7 +106,7 @@ export function App() {
     update(id, { payBusy: true, payNote: undefined });
     const { wallet: payer, account } = wallet.connected;
     try {
-      const transaction = await buildDeposit(account, row.transfer.depositAddress, row.transfer.amountLamports).catch(() => null);
+      const transaction = await buildDeposit(account, row.transfer.depositAddress, row.transfer.amountLamports);
       if (transaction === null) return update(id, { payNote: PAY_NOT_PREPARED_TEXT });
       update(id, { paidWith: await sendDeposit(payer, account, transaction) });
     } catch (e) {

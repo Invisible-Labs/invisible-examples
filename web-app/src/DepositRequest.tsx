@@ -10,7 +10,7 @@ import { lamportsToSolString, solanaPayUri } from "./solanaPay.ts";
 import { Block, CopyButton, shortAddress } from "./ui.tsx";
 
 const TICK_MS = 1_000;
-const QR_SIZE_PX = 132;
+const QR_SIZE_PX = 220;
 
 type Props = {
   transfer: Pick<Transfer, "depositAddress" | "amountLamports" | "depositExpiresAtMs">;
@@ -61,7 +61,7 @@ export function DepositRequest({ transfer, paidWith, payBusy, payUnsure, walletC
     <>
       <Block
         label="Send exactly"
-        aside={<span className="help">Before {localTime(sendBeforeMs)} · <span role="timer" className="mono" aria-label="Time left">{countdown(remaining)}</span></span>}
+        aside={<span className="deadline">before {localTime(sendBeforeMs)} <span role="timer" className="badge" data-tone="wait" aria-label="Time left">{countdown(remaining)}</span></span>}
       >
         <div className="field-row">
           <strong className="amount">{amount} <small>SOL</small></strong>
@@ -74,21 +74,15 @@ export function DepositRequest({ transfer, paidWith, payBusy, payUnsure, walletC
           <CopyButton text={transfer.depositAddress} label="Copy" />
         </div>
       </Block>
+      {/* Hidden while the wallet prompt is open: scanning it too would pay twice. */}
+      {!payBusy && (
+        <Block help="Scan with a mobile wallet, or pay below. Use a wallet you own, not an exchange: a refund goes back to the sending wallet.">
+          <img className="qr" src={qr} alt="QR code of this payment for a mobile wallet" data-uri={uri} width={QR_SIZE_PX} height={QR_SIZE_PX} />
+        </Block>
+      )}
       <button type="button" className="action pay-button" disabled={payBusy} onClick={onPay}>
         {payBusy ? "Confirm in your wallet..." : walletConnected ? "Pay with wallet" : "Connect wallet"}
       </button>
-      {/* Hidden while the wallet prompt is open: scanning it too would pay twice. */}
-      {!payBusy && (
-        <Block>
-          <div className="pay">
-            <img className="qr" src={qr} alt="QR code of this payment for a mobile wallet" data-uri={uri} width={QR_SIZE_PX} height={QR_SIZE_PX} />
-            <div>
-              <p>Or scan with a mobile wallet.</p>
-              <p className="help">Send from a wallet you own, not an exchange: a refund goes back to the sending wallet.</p>
-            </div>
-          </div>
-        </Block>
-      )}
     </>
   );
 }

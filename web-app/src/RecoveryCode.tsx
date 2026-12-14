@@ -23,7 +23,7 @@ export function RecoveryCode({ transferId, code, amount, destination }: Props) {
         <button type="button" className="pill" onClick={download}>Download</button>
       </div>
       <p className="help">
-        Not shown again after a reload. With "Recover with a code", it sends your deposit back to the wallet you paid from, until the payout is locked. It cannot send your SOL anywhere else. Do not share it: anyone with it can cancel your transfer.
+        Not shown again after a reload. In "Recover with a code", it refunds your deposit to the wallet you paid from, until the payout is locked. Do not share it.
       </p>
     </Block>
   );

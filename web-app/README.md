@@ -18,7 +18,7 @@ npm start               # http://localhost:5173 (.env is optional)
 
 | Setting               | Default                 | Meaning                                         |
 | --------------------- | ----------------------- | ----------------------------------------------- |
-| `VITE_SOLANA_RPC_URL` | public Mainnet endpoint | Only used to build the deposit transaction; use your own provider in production |
+| `VITE_SOLANA_RPC_URL` | `https://solana-rpc.publicnode.com` | Only used to build the deposit transaction; use your own provider in production |
 
 ## Deploy in 5 minutes
 
@@ -33,7 +33,11 @@ The page is a static site: no server, no secret, **no required variable**.
 
 | Variable              | Required | How to get it                                                |
 | --------------------- | -------- | ------------------------------------------------------------ |
-| `VITE_SOLANA_RPC_URL` | no       | Your RPC provider URL; the public Mainnet endpoint otherwise |
+| `VITE_SOLANA_RPC_URL` | no       | Your RPC provider URL; a shared public endpoint otherwise    |
+
+The default endpoint is shared and rate limited. `api.mainnet-beta.solana.com` does not work here:
+it answers browsers with 403. If **Pay with wallet** says it could not reach the Solana network,
+the endpoint refused the request: set `VITE_SOLANA_RPC_URL` to a provider that allows your origin.
 
 `VITE_*` values end up in the public JavaScript: an RPC URL that embeds an API key becomes public
 too, so restrict that key on the provider side (allowed origins). Serve the page over HTTPS: the

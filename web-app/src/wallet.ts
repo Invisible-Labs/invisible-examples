@@ -23,10 +23,11 @@ const DISCONNECT = "standard:disconnect";
 const EVENTS = "standard:events";
 const SIGN_AND_SEND = "solana:signAndSendTransaction";
 export const SOLANA_CHAIN = "solana:mainnet";
-const PUBLIC_RPC_URL = "https://api.mainnet-beta.solana.com";
+// A public endpoint that answers browsers (api.mainnet-beta.solana.com refuses them with 403).
+// It is shared and rate limited: set VITE_SOLANA_RPC_URL to your own provider in production.
+const PUBLIC_RPC_URL = "https://solana-rpc.publicnode.com";
 /** Only the wallet name is remembered, to reconnect it after a reload. Never an address. */
 const LAST_WALLET_STORAGE_KEY = "invisible-example-web-app:last-wallet";
-// The public endpoint is rate limited: set VITE_SOLANA_RPC_URL to your provider in production.
 const rpc = createSolanaRpc(import.meta.env.VITE_SOLANA_RPC_URL || PUBLIC_RPC_URL);
 
 type ConnectFeature = { connect(input?: { silent?: boolean }): Promise<{ accounts: readonly WalletAccount[] }> };
@@ -115,9 +116,18 @@ export function rememberWalletName(name: string | null): void {
   }
 }
 
-/** Builds the deposit: one plain System Program transfer of exactly `amountLamports`. Nothing is sent. */
-export async function buildDeposit(account: WalletAccount, to: string, amountLamports: number): Promise<Uint8Array> {
-  const { value: blockhash } = await rpc.getLatestBlockhash().send();
+/**
+ * Builds the deposit: one plain System Program transfer of exactly `amountLamports`. Nothing is
+ * sent. Returns `null` when the RPC endpoint does not give a blockhash (refused, rate limited, offline).
+ */
+export async function buildDeposit(account: WalletAccount, to: string, amountLamports: number): Promise<Uint8Array | null> {
+  const latest = await rpc.getLatestBlockhash().send().catch(() => null);
+  if (latest === null) {
+    // For the developer, without the error object (it can carry the RPC URL and its API key).
+    console.warn("Deposit not built: the Solana RPC endpoint did not answer. Set VITE_SOLANA_RPC_URL to your RPC provider.");
+    return null;
+  }
+  const blockhash = latest.value;
   const payer = createNoopSigner(address(account.address)); // the wallet signs, not this page
   const message = pipe(
     createTransactionMessage({ version: 0 }),

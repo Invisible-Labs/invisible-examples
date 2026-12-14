@@ -45,11 +45,8 @@ export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAga
   const awaiting = !result && !row.notFollowed && progress.phase === "awaiting_deposit";
   return (
     <article className="stack" data-transfer-id={transfer.transferId}>
-      {row.recoveryCode && !result && (
-        <RecoveryCode transferId={transfer.transferId} code={row.recoveryCode} amount={lamportsToSolString(transfer.amountLamports)} destination={transfer.destination} />
-      )}
-
-      <Block>
+      {/* While the deposit is awaited, the request comes first and says everything. */}
+      {!awaiting && <Block>
         {done !== null && (
           <ol className="steps">
             {STEPS.map((step, index) => (
@@ -66,17 +63,19 @@ export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAga
             <p className="phase">{NOT_FOLLOWED_TEXT}</p>
             <div className="row"><button type="button" className="pill" onClick={onCheckAgain}>Check again</button></div>
           </>
-        ) : awaiting ? null /* the deposit request below says what to pay */ : (
+        ) : (
           <p className="phase" role="status">{progressText(progress, transfer.amountLamports)}</p>
         )}
-      </Block>
+      </Block>}
 
       {awaiting && (
         <DepositRequest transfer={transfer} paidWith={row.paidWith} payBusy={row.payBusy} payUnsure={row.payUnsure} walletConnected={walletConnected} onPay={onPay} />
       )}
       {row.payNote && awaiting && !row.paidWith && <p role="alert" className="error">{row.payNote}</p>}
+      {row.recoveryCode && !result && (
+        <RecoveryCode transferId={transfer.transferId} code={row.recoveryCode} amount={lamportsToSolString(transfer.amountLamports)} destination={transfer.destination} />
+      )}
 
-      {/* While the deposit is awaited, the request above already shows what matters. */}
       {!awaiting && <Block>
         <dl className="details">
           <div><dt>Amount</dt><dd>{sol(transfer.amountLamports)}</dd></div>
