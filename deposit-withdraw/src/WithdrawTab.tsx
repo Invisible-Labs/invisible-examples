@@ -1,18 +1,16 @@
 // The withdraw screen: amount, outside address, and the Private toggle. On: the server opens a
 // private transfer to that address and the user's wallet in the app pays its deposit address. Off:
 // one direct, public transfer. Either way the server asks nothing more after the confirmation, so
-// the page asks first.
-import type { PayoutWindow } from "@invisible-labs/sdk/transfer";
+// the page asks first. A private withdrawal is always instant: no payout window to choose.
 import { useRef, useState, type FormEvent } from "react";
 import type { AppState } from "../shared/api.ts";
-import { PAYOUT_WINDOW_HELP, PAYOUT_WINDOW_LABEL, PRIVATE_WITHDRAW_HELP } from "./copy.ts";
+import { PRIVATE_WITHDRAW_HELP } from "./copy.ts";
 import { lamportsToSolString, looksLikeAddress, sol, solToLamports } from "./money.ts";
 import { Block, Icon, PrivateSwitch } from "./ui.tsx";
 
-const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
 const PUBLIC_WITHDRAW_HELP = "Toggle off: one direct transfer. Anyone can see that your wallet here paid this address.";
 
-export type WithdrawInput = { amountSol: string; destination: string; isPrivate: boolean; payoutWindow: PayoutWindow };
+export type WithdrawInput = { amountSol: string; destination: string; isPrivate: boolean };
 type Props = { state: AppState; busy: boolean; error: string | null; onWithdraw: (input: WithdrawInput) => void };
 
 export function WithdrawTab({ state, busy, error, onWithdraw }: Props) {
@@ -21,7 +19,6 @@ export function WithdrawTab({ state, busy, error, onWithdraw }: Props) {
   const [amount, setAmount] = useState("");
   const [destination, setDestination] = useState("");
   const [isPrivate, setPrivate] = useState(false);
-  const [payoutWindow, setPayoutWindow] = useState<PayoutWindow>("instant");
   const [confirming, setConfirming] = useState(false);
   const destinationInput = useRef<HTMLInputElement>(null);
   /** Any edit cancels a pending confirmation: what is confirmed is what is on screen. */
@@ -61,7 +58,7 @@ export function WithdrawTab({ state, busy, error, onWithdraw }: Props) {
     if (missing !== null || busy) return;
     if (!confirming) return setConfirming(true);
     setConfirming(false);
-    onWithdraw({ amountSol: amount.trim(), destination: to, isPrivate, payoutWindow });
+    onWithdraw({ amountSol: amount.trim(), destination: to, isPrivate });
   }
 
   return (
@@ -83,25 +80,12 @@ export function WithdrawTab({ state, busy, error, onWithdraw }: Props) {
         </div>
       </Block>
       <PrivateSwitch id="private-withdraw" label="Private withdraw" help={isPrivate ? `${PRIVATE_WITHDRAW_HELP} ${range}.` : PUBLIC_WITHDRAW_HELP} checked={isPrivate} onChange={edit(setPrivate)} />
-      {isPrivate && (
-        <Block label={<span id="window-label">Payout window</span>} help={PAYOUT_WINDOW_HELP[payoutWindow]}>
-          {/* Radio buttons: arrow keys and screen readers work without any script. */}
-          <div className="segmented" role="radiogroup" aria-labelledby="window-label">
-            {PAYOUT_WINDOWS.map((value) => (
-              <label key={value}>
-                <input type="radio" name="window" value={value} checked={payoutWindow === value} onChange={() => edit(setPayoutWindow)(value)} />
-                <span>{value === "instant" && <Icon name="bolt" />}{PAYOUT_WINDOW_LABEL[value]}</span>
-              </label>
-            ))}
-          </div>
-        </Block>
-      )}
       {error && <p role="alert" className="error">{error}</p>}
       {confirming && missing === null && amountLamports !== null && (
         <Block>
           <p className="confirm" role="status">
             Send {sol(amountLamports)} {isPrivate ? "privately " : ""}to <code className="address">{to}</code>?
-            {isPrivate ? ` Delivery: ${PAYOUT_WINDOW_LABEL[payoutWindow].toLowerCase()} once matched, no guaranteed time. The recipient gets slightly less: fees are taken from the amount.` : " This transfer is public and cannot be undone."}
+            {isPrivate ? " Sent as soon as it is matched, sometimes in 2 or 3 parts, with no guaranteed time. The recipient gets slightly less: fees are taken from the amount." : " This transfer is public and cannot be undone."}
           </p>
         </Block>
       )}

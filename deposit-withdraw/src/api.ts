@@ -35,7 +35,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   throw new ApiFailure(sentence ?? (response.ok ? GENERIC_TEXT : UNREACHABLE_TEXT), sentence !== null, response.status === SIGNED_OUT_STATUS);
 }
 
-export type WithdrawRequest = { amountSol: string; destination: string; private: boolean; payoutWindow: string; requestId: string };
+export type WithdrawRequest = { amountSol: string; destination: string; private: boolean; requestId: string };
 
 export const api = {
   signIn: (name: string) => call<AppState>("POST", "/api/session", { name }),

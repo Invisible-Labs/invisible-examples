@@ -169,14 +169,14 @@ describe("private withdraw", () => {
     wallet = (await carol.state()).account.walletAddress;
     world.setBalance(wallet, 5 * SOL);
     const requestId = uuid();
-    const body = { amountSol: "2", destination: OUTSIDE, private: true, payoutWindow: "1h", requestId };
+    const body = { amountSol: "2", destination: OUTSIDE, private: true, payoutWindow: "7d", requestId }; // a client cannot pick a window: always instant
     const [first, second] = await Promise.all([carol.call("POST", "/api/withdrawals", body), carol.call("POST", "/api/withdrawals", body)]);
     assert.equal(first.status, 201);
     const id = first.body.operation.id as string;
     assert.equal(second.body.operation.id, id);
     const fake = world.transfer(id)!.transfer;
     assert.equal(fake.destination, OUTSIDE);
-    assert.equal(fake.payoutWindow, "1h");
+    assert.equal(fake.payoutWindow, "instant");
     await operation(carol, id, (candidate) => candidate.payment?.state === "confirmed");
     assert.equal((await carol.call("POST", `/api/operations/${id}/pay`)).status, 409); // "Pay now" after a payment: refused
     const sends = world.sends.filter((send) => send.from === wallet);

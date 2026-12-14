@@ -4,7 +4,7 @@
 //   DELETE /api/session                 sign out
 //   GET    /api/state                   account, wallet address, balance, operations
 //   POST   /api/deposits                private deposit { amountSol, requestId } -> Recovery Code once
-//   POST   /api/withdrawals             { amountSol, destination, private, payoutWindow?, requestId }
+//   POST   /api/withdrawals             { amountSol, destination, private, requestId } (private = always instant)
 //   POST   /api/operations/:id/pay      pay a private withdraw whose payment never left
 //   POST   /api/operations/:id/refund   refund while the transfer is refundable
 //   POST   /api/refunds                 refund with { recoveryCode } alone
@@ -15,7 +15,7 @@ import type { AppState, Environment } from "../shared/api.ts";
 import { SESSION_MS, type Accounts } from "./accounts.ts";
 import { AppError, errorLabel, refuse } from "./errors.ts";
 import { solToLamports } from "./money.ts";
-import { PAYOUT_WINDOWS, type Operations } from "./operations.ts";
+import { WITHDRAW_PAYOUT_WINDOW, type Operations } from "./operations.ts";
 import type { Account } from "./store.ts";
 
 const SESSION_COOKIE = "deposit_withdraw_session";
@@ -94,10 +94,9 @@ export function createHttpServer(accounts: Accounts, operations: Operations, web
     }
     if (path === "/api/withdrawals" && method === "POST") {
       const body = await readJson(request);
-      const payoutWindow = PAYOUT_WINDOWS.find((window) => window === (body.payoutWindow ?? "instant"));
-      if (typeof body.destination !== "string" || typeof body.private !== "boolean" || !payoutWindow) throw refuse.badRequest();
+      if (typeof body.destination !== "string" || typeof body.private !== "boolean") throw refuse.badRequest();
       const created = await operations.createWithdrawal(account, {
-        amountLamports: amount(body), destination: body.destination.trim(), isPrivate: body.private, payoutWindow, requestId: requestId(body),
+        amountLamports: amount(body), destination: body.destination.trim(), isPrivate: body.private, payoutWindow: WITHDRAW_PAYOUT_WINDOW, requestId: requestId(body),
       });
       return { status: HTTP.created, body: created };
     }

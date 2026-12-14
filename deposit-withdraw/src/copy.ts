@@ -22,12 +22,6 @@ export const PUBLIC_DEPOSIT_HELP = "Send SOL from any wallet. This deposit is pu
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
 
 export const PAYOUT_WINDOW_LABEL: Record<PayoutWindow, string> = { instant: "Instant", "1h": "1 h", "24h": "24 h", "7d": "7 days" };
-export const PAYOUT_WINDOW_HELP: Record<PayoutWindow, string> = {
-  instant: "Sent as soon as it is matched. It may arrive in 2 or 3 parts.",
-  "1h": "Sent at a random time within 1 hour of being matched.",
-  "24h": "Sent at a random time within 24 hours of being matched.",
-  "7d": "Sent at a random time within 7 days of being matched.",
-};
 
 function assertNever(value: never): never {
   throw new Error(`Unhandled state: ${String(value)}`);

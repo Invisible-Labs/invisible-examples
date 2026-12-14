@@ -28,7 +28,8 @@ import type { PrivateTransfers } from "./privateTransfers.ts";
 import { RpcError, type SolanaRpc } from "./solanaRpc.ts";
 import type { Account, Operation, Payment, Store } from "./store.ts";
 
-export const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
+/** A private withdrawal is always paid instantly once matched: the app offers no payout window. */
+export const WITHDRAW_PAYOUT_WINDOW: PayoutWindow = "instant";
 /** One signature, no priority fee. */
 const NETWORK_FEE_LAMPORTS = 5_000;
 /** A Solana account holds nothing or at least this much (rent-exempt minimum of an empty account). */
