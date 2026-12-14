@@ -11,7 +11,7 @@ export const REFUND_TEXT = {
   unknown: "Your refund request may have gone through. Check the wallet you paid from.",
   unknownTracked: "Your refund request may have gone through. Checking...",
   busy: "The service is busy or paused. Nothing was refunded yet. Try again later.",
-  missingRecord: "This page no longer has this transfer. Enter its Recovery Code in the form below.",
+  missingRecord: "This page no longer has this transfer. Enter its Recovery Code in 'Recover with a code'.",
   generic: "Something went wrong. Please try again.",
 } as const;
 

@@ -4,11 +4,11 @@
 
 > **Real funds.** The page runs on Solana **Mainnet**: deposits are real SOL (1.5 SOL minimum).
 
-A React page: connect a Solana wallet, enter amount, destination and payout window, click
-**Send privately**, then **Pay with wallet** to send the exact deposit in one click. The page
-follows the transfer to its outcome and resumes it after a reload. While a transfer is refundable
-the page shows **Cancel and refund**; a **Recovery Code** form refunds a deposit even after the page
-lost its data.
+A React page built as one dark card: **Connect wallet** (one button, one small dialog listing every
+detected Solana wallet), enter amount, recipient and payout window, click **Send privately**, then
+**Pay with wallet** to send the exact deposit in one click. The page follows the transfer to its
+outcome and resumes it after a reload. While a transfer is refundable the page shows **Cancel and
+refund**; **Recover with a code** refunds a deposit even after the page lost its data.
 
 ```sh
 npm install
@@ -41,8 +41,14 @@ browser user ID below needs a secure context.
 
 ## How it works
 
-- [`src/App.tsx`](src/App.tsx): `connect` once, `createTransfer` on submit, `waitForTransfer` for
-  each open transfer, `listTransfers` at load to show and resume stored transfers.
+- [`src/client.ts`](src/client.ts): `connect` once, outside render. [`src/App.tsx`](src/App.tsx):
+  `createTransfer` on submit, `waitForTransfer` for each open transfer, `listTransfers` at load to
+  show and resume stored transfers. One card, four views: the form
+  ([`src/SendForm.tsx`](src/SendForm.tsx)), one transfer
+  ([`src/TransferView.tsx`](src/TransferView.tsx)), **Your transfers**
+  ([`src/TransferList.tsx`](src/TransferList.tsx)) and **Recover with a code**.
+- [`src/copy.ts`](src/copy.ts): every sentence shown for a phase, an outcome or a creation error. A
+  phase, an outcome or an error is never rendered raw.
 - [`src/userId.ts`](src/userId.ts): the `userId` passed to every `createTransfer`, with
   `appNamespace` on `connect`. The coordinator never pays a transfer with SOL from a deposit that
   carries the same ID, so a user's own deposit never pays their own payout. The page has no login,
@@ -56,9 +62,20 @@ browser user ID below needs a secure context.
   [`src/RecoveryCodeForm.tsx`](src/RecoveryCodeForm.tsx), a form that refunds with the Recovery Code
   alone (`refundTransfer(client, { recoveryCode })`), with no stored data. Refund errors are shown as
   plain sentences. The refund goes back to the wallet the deposit came from.
-- [`src/wallet.ts`](src/wallet.ts): Wallet Standard (`@wallet-standard/app`). Any installed wallet
-  with `standard:connect` and `solana:signAndSendTransaction` is listed. The deposit is a plain
-  System Program transfer of exactly `amountLamports`, built with `@solana/kit`.
+- [`src/wallet.ts`](src/wallet.ts): Wallet Standard (`@wallet-standard/app`), no wallet-specific
+  code and no wallet adapter. Any installed wallet with `standard:connect` and
+  `solana:signAndSendTransaction` is listed, including one installed while the page is open.
+  [`src/useWallet.ts`](src/useWallet.ts) keeps the connected account, follows account changes
+  (`standard:events`), remembers the **name** of the last wallet in `localStorage` and reconnects it
+  after a reload with `connect({ silent: true })`, which never opens a prompt.
+  [`src/WalletDialog.tsx`](src/WalletDialog.tsx) is the button and its native `<dialog>`: wallet
+  list, or the account with **Change wallet** and **Disconnect**, or install links when no wallet
+  is detected. The deposit is a plain System Program transfer of exactly `amountLamports`, built
+  with `@solana/kit`.
+- Paying: the button ignores a double click and rechecks the deposit window. If the wallet fails
+  without a clear refusal, the page hides the button and the QR code instead of inviting a second
+  payment (a second payment is not credited). This guard lives in memory only: for production, also
+  keep a payment mark across reloads and check the signature on chain.
 - [`src/DepositRequest.tsx`](src/DepositRequest.tsx) shows a QR code for mobile wallets: a
   [Solana Pay](https://github.com/solana-foundation/pay) transfer request
   `solana:<depositAddress>?amount=<exact SOL>&label=Private%20transfer`, generated with `uqr`. The
@@ -68,7 +85,10 @@ browser user ID below needs a secure context.
   5 minute margin before the deadline); the page then asks to create a new transfer.
 - [`src/RecoveryCode.tsx`](src/RecoveryCode.tsx) shows the Recovery Code once, right after
   creation, with **Copy** and **Download**. With it the user can refund the deposit to the sending
-  wallet from the Recovery Code form of this page, until the payout is locked. The page never logs it.
+  wallet from **Recover with a code** on this page, until the payout is locked. The page never logs it.
+- [`src/style.css`](src/style.css): one plain CSS file, colours and spacing as custom properties at
+  the top. Geist is bundled with the page (`@fontsource-variable/geist`): no font CDN, no
+  third-party request.
 - The SDK keeps nothing by default. The page turns persistence on (`clientPersistence: true`) so a
   reload resumes open transfers: the SDK then stores each transfer (id, status secret, Recovery
   Code, deposit data) in `localStorage`. See [Sync and reconnect](https://docs.invisible.exchange/docs/sdk/sync/). `localStorage` is
