@@ -1,0 +1,138 @@
+// Every sentence a user reads about an operation: progress, outcome, status word. Phases, outcomes
+// and payment states are never rendered raw.
+import type { PayoutWindow } from "@invisible-labs/sdk/transfer";
+import type { OperationView } from "../shared/api.ts";
+import { lamportsToSolString, sol } from "./money.ts";
+import { shortAddress } from "./ui.tsx";
+
+export const localTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** A payout deadline can be days away: "18:30" today, "Tue 18:30" otherwise. */
+const localDayAndTime = (ms: number) =>
+  new Date(ms).toDateString() === new Date().toDateString()
+    ? localTime(ms)
+    : new Date(ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+export const NOT_FOLLOWED_TEXT = "We could not check this transfer. Your funds are not affected.";
+export const WINDOW_CLOSED_TEXT = "This deposit window has closed. Do not send anything to this address. Start a new deposit.";
+export const PAYMENT_SENT_TEXT = "Payment sent, waiting for confirmation.";
+export const PRIVATE_DEPOSIT_HELP = "Your SOL arrives with no direct link on Solana between the wallet you pay from and your wallet here.";
+export const PRIVATE_DEPOSIT_OFF_HELP = "Turn on to deposit with no direct link on Solana between the wallet you pay from and your wallet here.";
+export const PRIVATE_WITHDRAW_HELP = "Your SOL arrives with no direct link on Solana between your wallet here and the address you withdraw to.";
+export const PUBLIC_DEPOSIT_HELP = "Send SOL from any wallet. This deposit is public: anyone can see which wallet funded your wallet here.";
+export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
+const TO_SIGN_TEXT = "Waiting for your signature. Nothing leaves your wallet until you sign.";
+
+export const PAYOUT_WINDOW_LABEL: Record<PayoutWindow, string> = { instant: "Instant", "1h": "1 h", "24h": "24 h", "7d": "7 days" };
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled state: ${String(value)}`);
+}
+
+export const operationTitle = (operation: OperationView) =>
+  operation.kind === "deposit" ? "Private deposit" : operation.private ? "Private withdrawal" : "Withdrawal";
+
+/** Where a refund goes: the wallet that paid the deposit address. */
+const payerWallet = (operation: OperationView) => (operation.kind === "deposit" ? "the wallet you paid from" : "your wallet here");
+
+/** The sentence of an operation that has no outcome yet. */
+export function progressText(operation: OperationView): string {
+  if (!operation.private) return directWithdrawText(operation);
+  if (operation.phase === null) return NOT_FOLLOWED_TEXT;
+  switch (operation.phase) {
+    case "awaiting_deposit":
+      return operation.kind === "deposit" ? awaitingDepositText(operation) : awaitingWithdrawPaymentText(operation);
+    case "processing":
+      if (operation.paidLamports > 0) return `${lamportsToSolString(operation.paidLamports)} of ${sol(operation.amountLamports)} sent.`;
+      if (operation.payoutDeadlineMs === null) return "Payment received. It will be sent once matched; this can take a while when activity is low.";
+      return `Payment received. Expected by ${localDayAndTime(operation.payoutDeadlineMs)}.`;
+    case "refunding":
+      return `Refund in progress to ${payerWallet(operation)}.`;
+    default:
+      return assertNever(operation.phase);
+  }
+}
+
+function awaitingDepositText(operation: OperationView): string {
+  if (operation.paymentSeen) return PAYMENT_SENT_TEXT;
+  if (operation.depositRequest === null) return WINDOW_CLOSED_TEXT;
+  return `Waiting for your payment of exactly ${sol(operation.amountLamports)}.`;
+}
+
+/** A private withdraw before its deposit is credited: what the user's wallet did so far. */
+function awaitingWithdrawPaymentText(operation: OperationView): string {
+  const state = operation.payment?.state ?? null;
+  if (state === "signed" || state === "confirmed") return PAYMENT_SENT_TEXT;
+  if (state === "to_sign") return operation.signRequest ? TO_SIGN_TEXT : "The payment was not signed in time. Nothing was sent.";
+  const nothingSent = state === null ? "The payment has not left your wallet." : state === "failed" ? "The payment from your wallet failed. Nothing was sent." : "The payment did not go through. Nothing was sent.";
+  return operation.canPay ? `${nothingSent} You can pay now.` : `${nothingSent} The time to pay this transfer is over.`;
+}
+
+function directWithdrawText(operation: OperationView): string {
+  const to = shortAddress(operation.destination ?? "");
+  const state = operation.payment?.state;
+  switch (state) {
+    case "to_sign": return TO_SIGN_TEXT;
+    case "signed": return "Withdrawal sent, waiting for confirmation.";
+    case "confirmed": return `Done. ${sol(operation.amountLamports)} sent to ${to}.`;
+    case "failed": return "This withdrawal failed. Nothing was sent.";
+    case "not_sent": return operation.payment?.signature
+      ? "This withdrawal did not go through. Check its signature in an explorer before you try again."
+      : "This withdrawal was not signed in time. Nothing was sent. Start a new one.";
+    case undefined: return NOT_FOLLOWED_TEXT;
+    default: return assertNever(state);
+  }
+}
+
+export function outcomeText(operation: OperationView & { outcome: NonNullable<OperationView["outcome"]> }): string {
+  const deposit = operation.kind === "deposit";
+  switch (operation.outcome) {
+    case "paid":
+      return `Done. ${deposit ? "Your wallet" : "The recipient"} received ${sol(operation.paidLamports)}. Fees are taken from the amount sent.`;
+    case "refunded":
+      return `Refunded: ${sol(operation.refundedLamports ?? 0)} sent back to ${payerWallet(operation)}.`;
+    case "expired":
+      return `This ${deposit ? "deposit" : "withdrawal"} expired: no payment of exactly ${sol(operation.amountLamports)} arrived in time. ${deposit ? "Nothing was added to your wallet." : "Nothing was sent to the recipient."}`;
+    case "failed":
+      return "Something went wrong with this transfer. Contact support with its transfer ID.";
+    default:
+      return assertNever(operation.outcome);
+  }
+}
+
+export type Badge = { label: string; tone: "wait" | "active" | "good" | "bad" | "quiet" };
+
+/** The short status word shown next to an operation. Always a word, never a colour alone. */
+export function statusBadge(operation: OperationView): Badge {
+  if (!operation.private) {
+    const state = operation.payment?.state;
+    switch (state) {
+      case "to_sign": return { label: "To sign", tone: "wait" };
+      case "signed": return { label: "Sending", tone: "active" };
+      case "confirmed": return { label: "Sent", tone: "good" };
+      case "failed": return { label: "Failed", tone: "bad" };
+      case "not_sent": return { label: "Not sent", tone: "quiet" };
+      case undefined: return { label: "Not checked", tone: "quiet" };
+      default: return assertNever(state);
+    }
+  }
+  if (operation.outcome !== null) {
+    switch (operation.outcome) {
+      case "paid": return { label: "Delivered", tone: "good" };
+      case "refunded": return { label: "Refunded", tone: "quiet" };
+      case "expired": return { label: "Expired", tone: "quiet" };
+      case "failed": return { label: "Failed", tone: "bad" };
+      default: return assertNever(operation.outcome);
+    }
+  }
+  if (operation.notFollowed || operation.phase === null) return { label: "Not checked", tone: "quiet" };
+  switch (operation.phase) {
+    case "awaiting_deposit": return { label: "Waiting for payment", tone: "wait" };
+    case "processing": return { label: "In progress", tone: "active" };
+    case "refunding": return { label: "Refunding", tone: "active" };
+    default: return assertNever(operation.phase);
+  }
+}
+
+/** Still moving: the page checks it often. */
+export const isActive = (operation: OperationView) =>
+  operation.private ? operation.outcome === null : operation.payment?.state === "signed" || operation.payment?.state === "to_sign";

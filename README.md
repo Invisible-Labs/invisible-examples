@@ -12,6 +12,7 @@ Small, complete apps that send private SOL transfers with
 | [`telegram-bot/`](telegram-bot) | Node bot: `/send`, `/status`, `/refund`, `/recover`, Recovery Code message, encrypted storage, resume after restart, deploy |
 | [`web-app/`](web-app)           | React page: Wallet Standard wallet, one-click deposit, Solana Pay QR code, refund button, Recovery Code form, resume after reload |
 | [`backend/`](backend)           | Node HTTP service: API keys, per-key ownership, required `userId`, refund routes, encrypted storage, resume after restart, optional webhook |
+| [`deposit-withdraw/`](deposit-withdraw) | App with Privy sign-in and one embedded Solana wallet per user: a Private toggle on the deposit and the withdraw screen, payment signed by the user in the wallet, fake mode to try it without funds or a Privy app |
 
 ## Requirements
 
