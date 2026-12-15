@@ -3,7 +3,9 @@
 A Telegram bot that opens a private transfer, shows the deposit address, the exact amount and the
 Recovery Code, and reports the outcome. One file: [`src/bot.ts`](src/bot.ts).
 
-**Live demo:** _link added once deployed._
+**Live demo:** [@InvisibleDemoBot](https://t.me/InvisibleDemoBot), on Solana Mainnet with real SOL.
+It runs the [Cloudflare Workers variant](cloudflare-worker): private chats only, at most 2 open
+transfers per chat.
 
 > **Real funds.** The bot runs on Solana **Mainnet**: users send real SOL (1.5 SOL minimum).
 

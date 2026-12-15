@@ -2,6 +2,8 @@
 
 > **Real funds.** The bot runs on Solana **Mainnet**: deposits are real SOL (1.5 SOL minimum).
 
+**Live demo:** [@InvisibleDemoBot](https://t.me/InvisibleDemoBot) runs this Worker.
+
 The same bot as [the Node version](..) (`/send`, `/status`, `/refund`, `/recover`, Recovery Code
 message), built for Cloudflare Workers: no server, no disk, no long-running process.
 
