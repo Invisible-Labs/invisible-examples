@@ -1,9 +1,9 @@
 // Telegram bot that sends private SOL transfers with the Invisible SDK.
 //
-//   /send <amount SOL> <destination> [instant|1h|24h|7d]   open a transfer
-//   /status                                                 transfers of this chat
-//   /refund [transferId]                                    refund before the payout is locked
-//   /recover <Recovery Code>                                refund with the code alone (no stored data needed)
+//   /send <destination> [instant|1h|24h|7d]   open a transfer (the user then sends 1.5 to 100 SOL)
+//   /status                                    transfers of this chat
+//   /refund [transferId]                       refund before the payout is locked
+//   /recover <Recovery Code>                   refund with the code alone (no stored data needed)
 //
 // Transfer records (with their Recovery Code) live in an encrypted folder, so a restart
 // resumes every open transfer. A transfer belongs to the chat that created it.
@@ -32,6 +32,15 @@ const LAMPORTS_PER_SOL = 1_000_000_000n;
 const SOL_DECIMALS = 9;
 const PAYOUT_WINDOWS = ["instant", "1h", "24h", "7d"] as const satisfies readonly PayoutWindow[];
 const NETWORK = "mainnet";
+const SEND_USAGE = "Usage: /send <destination> [instant|1h|24h|7d]";
+/** A first argument like "1.5": the amount of the old `/send <amount> <destination>` form. */
+const AMOUNT_ARGUMENT = /^\d+(?:[.,]\d+)?$/;
+const AMOUNT_NOT_NEEDED_TEXT =
+  "The amount is no longer needed: open the transfer, then send any amount in the range shown.\n" + SEND_USAGE;
+const DEPOSIT_RULE_TEXT =
+  "One transfer, from a wallet you own. The first transfer in this range sets the amount; " +
+  "another amount, a second transfer or a late one is not credited.";
+const WAITING_FOR_DEPOSIT_TEXT = "waiting for a deposit";
 /** Names this app in the hash of Telegram user ids. Never change it. */
 const APP_NAMESPACE = "telegram-bot.invisible-examples";
 const SECRET_BYTES = 32;
@@ -120,14 +129,6 @@ bot.use((ctx, next) =>
   allowedUsers.size === 0 || allowedUsers.has(String(ctx.from?.id)) ? next() : undefined,
 );
 
-/** "1.5" -> 1_500_000_000n, without floating point. Returns null for anything else. */
-function solToLamports(text: string): number | null {
-  const match = /^(\d+)(?:\.(\d{1,9}))?$/.exec(text);
-  if (!match) return null;
-  const fraction = (match[2] ?? "").padEnd(SOL_DECIMALS, "0");
-  return Number(BigInt(match[1]!) * LAMPORTS_PER_SOL + BigInt(fraction));
-}
-
 function formatSol(lamports: number): string {
   const whole = BigInt(lamports) / LAMPORTS_PER_SOL;
   const fraction = (BigInt(lamports) % LAMPORTS_PER_SOL).toString().padStart(SOL_DECIMALS, "0");
@@ -135,14 +136,49 @@ function formatSol(lamports: number): string {
   return trimmed ? `${whole}.${trimmed}` : `${whole}`;
 }
 
+/** "between 1.5 and 100 SOL" */
+function rangeText(minLamports: number, maxLamports: number): string {
+  return `between ${formatSol(minLamports)} and ${formatSol(maxLamports)} SOL`;
+}
+
+/** Splits `/send` arguments: null when invalid, "amount" for the old form with a leading amount. */
+function parseSend(args: string): { destination: string; payoutWindow: PayoutWindow } | "amount" | null {
+  const [destination = "", windowText = "instant"] = args.trim().split(/\s+/);
+  if (AMOUNT_ARGUMENT.test(destination)) return "amount";
+  const payoutWindow = PAYOUT_WINDOWS.find((window) => window === windowText);
+  if (!destination || !payoutWindow) return null;
+  return { destination, payoutWindow };
+}
+
+/** The credited deposit for /status, or "waiting for a deposit" while none is credited. */
+function receivedText({ last, result }: TransferRecord): string | null {
+  const received = result?.outcome === "paid" ? result.receivedLamports : (last?.receivedLamports ?? 0);
+  if (received > 0) return `received ${formatSol(received)} SOL`;
+  return result ? null : WAITING_FOR_DEPOSIT_TEXT;
+}
+
+function statusLine(record: TransferRecord, state: string): string {
+  const { transfer, last, result } = record;
+  const refundable = !result && last?.refundable ? " (refundable)" : "";
+  const received = receivedText(record);
+  return `<code>${transfer.transferId}</code> ${transfer.payoutWindow}: ${state}${refundable}${received ? `, ${received}` : ""}`;
+}
+
+/** Sent once the deposit is credited, with the amount that counts. */
+function depositReceivedText(transferId: string, receivedLamports: number): string {
+  const received = receivedLamports > 0 ? `${formatSol(receivedLamports)} SOL received` : "Deposit received";
+  return `💸 ${received} for <code>${transferId}</code>.`;
+}
+
 function outcomeText(result: TransferResult): string {
   switch (result.outcome) {
     case "paid":
-      return `✅ Paid: ${formatSol(result.paidLamports)} SOL received by the destination.`;
+      return `✅ Paid: received ${formatSol(result.receivedLamports)} SOL, sent ${formatSol(result.paidLamports)} SOL to the destination.`;
     case "refunded":
       return `↩️ Refunded: ${formatSol(result.refundedLamports)} SOL returned to the sending wallet.`;
     case "expired":
-      return "⌛ Expired: no deposit of the exact amount arrived in time. Nothing was paid out; a deposit of another amount, or a late one, is not credited.";
+      // The SDK constants equal the range of every request (the SDK rejects any other range).
+      return `⌛ Expired: no deposit ${rangeText(MIN_ENTRY_AMOUNT_LAMPORTS, MAX_ENTRY_AMOUNT_LAMPORTS)} arrived in time. Nothing was paid out.`;
     case "failed":
       return "❌ Failed: the transfer ended without payout or refund. Contact support with its id.";
   }
@@ -174,7 +210,7 @@ async function watch(transferId: string, chatId: string): Promise<void> {
       const result = await waitForTransfer(client, transferId, {
         onUpdate(update) {
           if (update.phase === "processing" && phase !== "processing") {
-            void say(chatId, `💸 Deposit received for <code>${transferId}</code>.`);
+            void say(chatId, depositReceivedText(transferId, update.receivedLamports));
           }
           phase = update.phase;
         },
@@ -196,8 +232,8 @@ async function chatTransfers(chatId: string, active?: boolean): Promise<Transfer
 
 bot.command("start", (ctx) =>
   ctx.reply(
-    `Send SOL privately (real SOL, ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} SOL minimum).\n` +
-      "/send <amount SOL> <destination> [instant|1h|24h|7d]\n" +
+    `Send SOL privately (real SOL, one transfer ${rangeText(MIN_ENTRY_AMOUNT_LAMPORTS, MAX_ENTRY_AMOUNT_LAMPORTS)}).\n` +
+      "/send <destination> [instant|1h|24h|7d]\n" +
       "/status, /refund [transferId]\n" +
       "/recover <Recovery Code>",
   ),
@@ -210,23 +246,16 @@ bot.command("send", async (ctx) => {
   // which is shared by every member of a group.
   if (!ctx.from || ctx.from.is_bot || ctx.senderChat) return ctx.reply(NO_SENDER_TEXT);
   const userId = String(ctx.from.id);
-  const [amountText = "", destination = "", windowText = "instant"] = ctx.match.split(/\s+/);
-  const amountLamports = solToLamports(amountText);
-  const payoutWindow = PAYOUT_WINDOWS.find((window) => window === windowText);
-  if (amountLamports === null || !destination || !payoutWindow) {
-    return ctx.reply("Usage: /send <amount SOL> <destination> [instant|1h|24h|7d]");
-  }
-  if (amountLamports < MIN_ENTRY_AMOUNT_LAMPORTS || amountLamports > MAX_ENTRY_AMOUNT_LAMPORTS) {
-    const range = `${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${formatSol(MAX_ENTRY_AMOUNT_LAMPORTS)}`;
-    return ctx.reply(`Amount must be ${range} SOL.`);
-  }
+  const parsed = parseSend(ctx.match);
+  if (parsed === "amount") return ctx.reply(AMOUNT_NOT_NEEDED_TEXT);
+  if (!parsed) return ctx.reply(SEND_USAGE);
+  const { destination, payoutWindow } = parsed;
   const chatId = String(ctx.chat.id);
   // Not awaited: creation can retry for a few seconds and must not block other chats.
   void (async () => {
     try {
       const transfer = await createTransfer(client, {
-        amountLamports,
-        destination,
+        destination, // no amount: the first deposit in the range sets it
         payoutWindow,
         userId,
         metadata: { chatId }, // stays in local storage, never sent
@@ -234,11 +263,11 @@ bot.command("send", async (ctx) => {
       const minutesLeft = Math.floor((transfer.depositExpiresAtMs - Date.now()) / MS_PER_MINUTE);
       await say(
         chatId,
-        `Send exactly <code>${formatSol(transfer.amountLamports)}</code> SOL to\n` +
+        `Send ${rangeText(transfer.minDepositLamports, transfer.maxDepositLamports)} to\n` +
           `<code>${transfer.depositAddress}</code>\n` +
           `before ${new Date(transfer.depositExpiresAtMs).toISOString()} (${minutesLeft} min).\n` +
-          "Any other amount, or a late deposit, is not credited.\n" +
-          "Send from a wallet you control: a refund goes back to it.\n" +
+          `${DEPOSIT_RULE_TEXT}\n` +
+          "A refund goes back to the wallet you paid from.\n" +
           `Transfer <code>${transfer.transferId}</code>`,
       );
       // Shown once, in its own message. Never logged.
@@ -261,11 +290,9 @@ bot.command("send", async (ctx) => {
 bot.command("status", async (ctx) => {
   const records = await chatTransfers(String(ctx.chat.id));
   if (records.length === 0) return ctx.reply("No transfer in this chat.");
-  const lines = records.map(({ transfer, last, result }) => {
-    const state = result?.outcome ?? last?.phase ?? "awaiting_deposit";
-    const refundable = !result && last?.refundable ? " (refundable)" : "";
-    return `<code>${transfer.transferId}</code> ${formatSol(transfer.amountLamports)} SOL ${transfer.payoutWindow}: ${state}${refundable}`;
-  });
+  const lines = records.map((record) =>
+    statusLine(record, record.result?.outcome ?? record.last?.phase ?? "awaiting_deposit"),
+  );
   return ctx.reply(lines.join("\n"), { parse_mode: "HTML" });
 });
 

@@ -8,11 +8,14 @@ embedded Solana wallet. Its Deposit screen and its Withdraw screen each get one 
 - **On**: the SOL goes through [Invisible](https://docs.invisible.exchange). There is no direct link
   on Solana between the user's outside wallet and their wallet in the app.
 
+> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+
 It is the "private toggle" pattern for apps with embedded wallets. A small Node server runs the
 Invisible SDK and decides everything about money; the React page asks, shows, and hands the user's
 wallet the one transaction the server built.
 
-> **Real funds.** `npm start` runs on Solana **Mainnet**. A private transfer is 1.5 to 100 SOL.
+> **Real funds.** `npm start` runs on Solana **Mainnet**. A private transfer is one payment between
+> 1.5 and 100 SOL.
 > `npm run start:fake` shows every screen with no network, no SOL and no Privy app.
 
 ## Run it
@@ -41,7 +44,7 @@ forwards `/api` to the server). `npm run server` and `npm run web` start them se
 | --- | --- |
 | `npm start` | Server and page, Mainnet, your Privy app |
 | `npm run start:fake` | Server and page against the scripted fakes of `test/`: no account anywhere |
-| `npm test` | The server against those fakes, and `server/privy.ts` with the real Privy library against a local stand-in: 37 tests, no network |
+| `npm test` | The server against those fakes, and `server/privy.ts` with the real Privy library against a local stand-in: 38 tests, no network |
 | `npm run typecheck` | Strict TypeScript for the page and the server |
 | `npm run build` | Typecheck, then the static page in `dist/` |
 
@@ -113,20 +116,27 @@ The page never sends a transaction: the wallet only signs, and the server sends.
 
 ### Private deposit
 
-1. The user types an amount. The server calls `createTransfer` with `destination` = the user's
-   Privy wallet and `userId` = the Privy user id.
-2. The page shows "Send exactly X SOL", the send-before time with a countdown, the one-time deposit
-   address, a QR code, then the Recovery Code. The wallet address is no longer on screen: a user who
-   pays it directly gets a normal, public deposit.
-3. The user pays from a wallet they own (not an exchange). When the transfer is `paid`, the page
-   shows what arrived (`paidLamports`) and the balance is read again from the chain.
+1. The user asks for a deposit address. There is no amount to type: the server calls
+   `createTransfer` with `destination` = the user's Privy wallet and `userId` = the Privy user id,
+   and no amount.
+2. The page shows the one-time deposit address, a QR code of that address only (no amount in it),
+   "Send between 1.5 and 100 SOL" (from `minDepositLamports` and `maxDepositLamports`), the
+   send-before time with a countdown, the rule, then the Recovery Code. The wallet address is no
+   longer on screen: a user who pays it directly gets a normal, public deposit.
+3. The user sends one transfer, any amount in the range, from a wallet they own (not an exchange).
+   Until it is credited, lists show "Waiting for a deposit" instead of an amount. Once credited, the
+   operation shows the amount received (`receivedLamports`). When the transfer is `paid`, it shows
+   what was received and what was paid out after fees (`paidLamports`), and the balance is read
+   again from the chain.
 
 ### Private withdraw
 
-1. The user gives an amount and an outside address, and confirms. The server calls `createTransfer`
-   with `destination` = that address and the same `userId`.
-2. The server builds the payment: one direct System Program transfer of the exact amount, from the
-   user's wallet to the deposit address. It stores it, then hands it to the page.
+1. The user chooses how much to withdraw from their wallet (1.5 to 100 SOL) and an outside address,
+   and confirms. The server calls `createTransfer` with `destination` = that address and the same
+   `userId`, and no amount: the amount is the payment the wallet makes, not a field of the request.
+2. The server builds the payment: one direct System Program transfer of the chosen amount, from the
+   user's wallet to the deposit address. It stores it, then hands it to the page. The transfer
+   credits what arrives.
 3. The wallet asks the user, signs, and the page posts the signed transaction back. The server
    accepts it only if it is the transaction it built, byte for byte, signed by that user's wallet.
    It stores it, then sends it.
@@ -137,8 +147,8 @@ The page never sends a transaction: the wallet only signs, and the server sends.
 A second payment to a deposit address is not credited. The server keeps three rules
 (`server/operations.ts`, `server/walletPayment.ts`):
 
-- it accepts a signature only for the exact transaction it built and stored: another amount,
-  destination, blockhash or signer is refused and nothing is sent;
+- it accepts a signature only for the transaction it built and stored, byte for byte: another
+  amount, destination, blockhash or signer is refused and nothing is sent;
 - a signed transaction is written to disk **before** it leaves the server, and only the server
   sends it, so after a crash the same bytes are sent again, never a new payment;
 - no new transaction is built while an earlier one may still land. Until then the wallet is handed
@@ -220,8 +230,10 @@ test/                 scripted fakes of the SDK, of a Solana RPC and of Privy, a
 
 ## What users are told
 
-- Exact amount, one payment, before the time shown, from a wallet they own.
-- A wrong amount, a late payment or a second payment is not credited.
+- One transfer between 1.5 and 100 SOL, before the time shown, from a wallet they own. The first
+  transfer in this range sets the amount.
+- Another amount, a second transfer or a late one is not credited.
+- What is credited is the amount received, shown once it arrives.
 - The Recovery Code is shown once, as soon as the transfer exists. "Recover with a code" refunds a
   deposit to the wallet that paid it, until the payout is locked.
 - Errors are sentences. No code, no lamports, no raw error reaches the page or a log line with a

@@ -1,13 +1,7 @@
 // Every sentence a user reads about a transfer: progress, outcome, creation errors. Phases,
 // outcomes and errors are never rendered raw (they carry codes and lamports).
 import { AttestationError, CommandError, PolicyValidationError, TransportError } from "@invisible-labs/sdk";
-import {
-  MAX_ENTRY_AMOUNT_LAMPORTS,
-  MIN_ENTRY_AMOUNT_LAMPORTS,
-  type PayoutWindow,
-  type TransferResult,
-  type TransferUpdate,
-} from "@invisible-labs/sdk/transfer";
+import type { PayoutWindow, Transfer, TransferResult, TransferUpdate } from "@invisible-labs/sdk/transfer";
 import { REFUND_TEXT } from "./refund.ts";
 import { lamportsToSolString } from "./solanaPay.ts";
 
@@ -19,7 +13,13 @@ const localDayAndTime = (ms: number) =>
     ? localTime(ms)
     : new Date(ms).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
-export const AMOUNT_RANGE_TEXT = `From ${lamportsToSolString(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${sol(MAX_ENTRY_AMOUNT_LAMPORTS)}`;
+
+/** The deposits a request accepts, inclusive. The request itself carries no amount. */
+export type DepositRange = Pick<Transfer, "minDepositLamports" | "maxDepositLamports">;
+/** "1.5 and 100 SOL", for "Send between ..." and "no deposit between ...". */
+export const rangeText = (range: DepositRange) => `${lamportsToSolString(range.minDepositLamports)} and ${sol(range.maxDepositLamports)}`;
+export const DEPOSIT_RULE_TEXT =
+  "One transfer, from a wallet you own. The first transfer in this range sets the amount; another amount, a second transfer or a late one is not credited.";
 export const NOT_FOLLOWED_BADGE: Badge = { label: "Not checked", tone: "quiet" };
 export const NOT_FOLLOWED_TEXT = "We could not check this transfer. Your funds are not affected.";
 export const LOAD_FAILED_TEXT = "We could not load your transfers. Reload the page to try again.";
@@ -40,16 +40,31 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled transfer state: ${String(value)}`);
 }
 
-export type Progress = Pick<TransferUpdate, "phase" | "paidLamports" | "payoutDeadlineMs">;
+export type Progress = Pick<TransferUpdate, "phase" | "receivedLamports" | "paidLamports" | "payoutDeadlineMs">;
 
-export function progressText(progress: Progress, amountLamports: number): string {
+/** Lamports credited for this transfer, 0 until a deposit is credited. */
+export function receivedLamports(progress: Progress, result: TransferResult | null): number {
+  return result?.outcome === "paid" ? result.receivedLamports : progress.receivedLamports;
+}
+
+/** The amount of a transfer: what was received once credited, the accepted range before. */
+export function amountText(range: DepositRange, received: number): string {
+  return received > 0 ? sol(received) : `Between ${rangeText(range)}`;
+}
+
+export function progressText(progress: Progress, range: DepositRange): string {
+  const received = progress.receivedLamports > 0 ? `${sol(progress.receivedLamports)} received.` : "Deposit received.";
   switch (progress.phase) {
     case "awaiting_deposit":
-      return `Waiting for your payment of exactly ${sol(amountLamports)}.`;
+      return `Waiting for a deposit between ${rangeText(range)}.`;
     case "processing":
-      if (progress.paidLamports > 0) return `${lamportsToSolString(progress.paidLamports)} of ${sol(amountLamports)} sent.`;
-      if (progress.payoutDeadlineMs === null) return "Payment received. It will be sent once matched; this can take a while when activity is low.";
-      return `Payment received. Expected by ${localDayAndTime(progress.payoutDeadlineMs)}.`;
+      if (progress.paidLamports > 0) {
+        return progress.receivedLamports > 0
+          ? `${lamportsToSolString(progress.paidLamports)} of ${sol(progress.receivedLamports)} sent.`
+          : `${sol(progress.paidLamports)} sent.`;
+      }
+      if (progress.payoutDeadlineMs === null) return `${received} It will be sent once matched; this can take a while when activity is low.`;
+      return `${received} Expected by ${localDayAndTime(progress.payoutDeadlineMs)}.`;
     case "refunding":
       return "Refund in progress to the wallet you paid from.";
     default:
@@ -57,14 +72,14 @@ export function progressText(progress: Progress, amountLamports: number): string
   }
 }
 
-export function outcomeText(result: TransferResult, amountLamports: number): string {
+export function outcomeText(result: TransferResult, range: DepositRange): string {
   switch (result.outcome) {
     case "paid":
-      return `Done. The recipient received ${sol(result.paidLamports)}. Fees are taken from the amount sent.`;
+      return `Done. ${sol(result.receivedLamports)} received, ${sol(result.paidLamports)} paid out to the recipient. Fees are taken from the amount received.`;
     case "refunded":
       return `Refunded: ${sol(result.refundedLamports)} sent back to the wallet you paid from.`;
     case "expired":
-      return `This transfer expired: no payment of exactly ${sol(amountLamports)} arrived in time. Nothing was sent to the recipient.`;
+      return `This transfer expired: no deposit between ${rangeText(range)} arrived in time. Nothing was sent to the recipient.`;
     case "failed":
       return "Something went wrong with this transfer. Contact support with its transfer ID.";
     default:
@@ -86,7 +101,7 @@ export function statusBadge(progress: Progress, result: TransferResult | null): 
     }
   }
   switch (progress.phase) {
-    case "awaiting_deposit": return { label: "Waiting for payment", tone: "wait" };
+    case "awaiting_deposit": return { label: "Waiting for a deposit", tone: "wait" };
     case "processing": return { label: "In progress", tone: "active" };
     case "refunding": return { label: "Refunding", tone: "active" };
     default: return assertNever(progress.phase);
@@ -95,7 +110,6 @@ export function statusBadge(progress: Progress, result: TransferResult | null): 
 
 /** A failed `createTransfer`: nothing was started in any of these cases. */
 export function createErrorText(error: unknown): string {
-  if (error instanceof PolicyValidationError && error.code === "INVALID_AMOUNT") return `Amount must be ${lamportsToSolString(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${sol(MAX_ENTRY_AMOUNT_LAMPORTS)}.`;
   if (error instanceof PolicyValidationError && error.code === "INVALID_DESTINATION_ADDRESS") return "This is not a valid Solana address.";
   if (error instanceof CommandError && error.code === "REJECTED_RESOURCE_CAP") return "Too many transfers are waiting right now. Please try again in a few minutes.";
   if (error instanceof CommandError && error.code === "RETRYABLE_BUSY") return "The service is busy or paused. Nothing was started. Try again later.";

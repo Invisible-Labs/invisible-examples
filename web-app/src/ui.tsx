@@ -12,7 +12,6 @@ export const shortAddress = (address: string) =>
 const ICON_PATHS = {
   copy: "M9 9h10v10H9zM5 15V5h10",
   check: "M5 12.5l4.5 4.5L19 7.5",
-  down: "M12 5v14m-6-6l6 6 6-6",
   back: "M19 12H5m6-6l-6 6 6 6",
   bolt: "M13 3L5 13.5h6L10 21l9-11.5h-6z",
   close: "M6 6l12 12M18 6L6 18",

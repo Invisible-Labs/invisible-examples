@@ -1,14 +1,16 @@
 # Telegram bot: private SOL transfers
 
-A Telegram bot that opens a private transfer, shows the deposit address, the exact amount and the
-Recovery Code, and reports the outcome. One file: [`src/bot.ts`](src/bot.ts).
+A Telegram bot that opens a private transfer, shows the deposit address, the accepted range and the
+Recovery Code, and reports the amount received and the outcome. One file: [`src/bot.ts`](src/bot.ts).
+
+> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
 
 **Live demo:** _link added once deployed._
 
-> **Real funds.** The bot runs on Solana **Mainnet**: users send real SOL (1.5 SOL minimum).
+> **Real funds.** The bot runs on Solana **Mainnet**: users send real SOL (one transfer of 1.5 to 100 SOL).
 
 ```
-/send <amount SOL> <destination> [instant|1h|24h|7d]
+/send <destination> [instant|1h|24h|7d]
 /status
 /refund [transferId]
 /recover <Recovery Code>
@@ -21,7 +23,7 @@ Recovery Code, and reports the outcome. One file: [`src/bot.ts`](src/bot.ts).
 3. BotFather replies with a token like `123456789:AA...`. Keep it secret.
 4. Optional: send `/setcommands`, pick your bot, and paste:
    ```
-   send - Send SOL privately: /send <amount> <destination> [window]
+   send - Send SOL privately: /send <destination> [window]
    status - Transfers of this chat
    refund - Refund an open transfer
    recover - Refund with a Recovery Code: /recover <code>
@@ -85,9 +87,16 @@ Other optional settings: `DATA_DIR` (default `./data`, `/app/data` in the image)
 
 ## How it works
 
-- `/send` calls `createTransfer`, replies with the deposit address, exact amount and deadline, then
-  sends the Recovery Code in a separate message. The bot calls `waitForTransfer` and posts `paid`,
-  `refunded`, `expired` or `failed`.
+- `/send <destination> [window]` calls `createTransfer` without an amount, then replies with the
+  deposit address, the accepted range ("Send between 1.5 and 100 SOL", from
+  `minDepositLamports` / `maxDepositLamports`), the deadline and the rule: one transfer, from a
+  wallet you own; the first transfer in the range sets the amount, and another amount, a second
+  transfer or a late one is not credited. The Recovery Code follows in a separate message. If a
+  user still types an amount first (`/send 2 <destination>`), the bot answers that the amount is no
+  longer needed and opens nothing.
+- The bot calls `waitForTransfer`: it posts the amount received once the deposit is credited
+  (`receivedLamports`), then `paid` (received and sent amounts), `refunded`, `expired` or `failed`.
+  `/status` shows the amount received, or "waiting for a deposit".
 - `/refund` refunds an open transfer of the chat while it is refundable. `/recover <Recovery Code>`
   refunds with the code alone, in a private chat only: it works even if the bot lost its data, until
   the payout is locked.

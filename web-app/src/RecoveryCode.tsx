@@ -4,11 +4,12 @@
 // It is never logged by this page.
 import { Block, CopyButton } from "./ui.tsx";
 
+/** `amount`: the accepted range until a deposit is credited, then the amount received. */
 type Props = { transferId: string; code: string; amount: string; destination: string };
 
 export function RecoveryCode({ transferId, code, amount, destination }: Props) {
   const download = () => {
-    const text = `Invisible recovery code\n\n${code}\n\nTransfer ${transferId}: ${amount} SOL to ${destination}\n`;
+    const text = `Invisible recovery code\n\n${code}\n\nTransfer ${transferId} to ${destination}\nAmount: ${amount}\n`;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     link.download = `invisible-recovery-code-${transferId}.txt`;

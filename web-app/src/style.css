@@ -109,8 +109,6 @@ button.pill:hover { background: var(--line); }
 .badge[data-tone="active"]::before { background: var(--blacklight); }
 .badge[data-tone="bad"]::before { background: var(--danger); }
 
-/* The round arrow between "You send" and "To". */
-.arrow { justify-self: center; display: grid; place-items: center; width: 36px; height: 36px; margin: -18px 0; z-index: 1; background: var(--block); border: 3px solid var(--card); border-radius: var(--radius-control); color: var(--text-secondary); box-sizing: content-box; }
 
 /* Payout window: radio buttons drawn as one segmented control. */
 .segmented { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--card); border-radius: var(--radius-pill); padding: var(--space-1); }

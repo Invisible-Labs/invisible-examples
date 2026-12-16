@@ -10,16 +10,25 @@ export type OperationView = {
   id: string;
   kind: "deposit" | "withdraw";
   private: boolean;
-  amountLamports: number;
+  /**
+   * Withdrawals: the amount the user chose. Private deposits: the amount received, null until a
+   * deposit is credited (the request itself carries no amount).
+   */
+  amountLamports: number | null;
   /** Withdrawals: the outside address. Deposits go to the user's own wallet. */
   destination: string | null;
   payoutWindow: PayoutWindow | null;
   createdAtMs: number;
-  /** Private deposit still to pay: where, and how long a payment sent now is still in time. */
-  depositRequest: { address: string; remainingMs: number } | null;
+  /**
+   * Private deposit still to pay: where, the accepted range (inclusive), and how long a payment
+   * sent now is still in time.
+   */
+  depositRequest: { address: string; minLamports: number; maxLamports: number; remainingMs: number } | null;
   /** Private only. */
   phase: TransferPhase | null;
   refundable: boolean;
+  /** Private only: gross lamports of the credited deposit. Null until a deposit is credited. */
+  receivedLamports: number | null;
   paidLamports: number;
   payoutDeadlineMs: number | null;
   outcome: "paid" | "refunded" | "expired" | "failed" | null;

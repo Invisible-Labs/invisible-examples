@@ -1,5 +1,5 @@
 // SOL amounts for the screen, computed from lamports without floating point, and the Solana Pay
-// link of a payment (spec: github.com/solana-foundation/pay, "Transfer Request").
+// link of an address (spec: github.com/solana-foundation/pay, "Transfer Request").
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const SOL_DECIMALS = 9;
 
@@ -19,12 +19,10 @@ export function solToLamports(text: string): number | null {
 export const sol = (lamports: number) => `${lamportsToSolString(lamports)} SOL`;
 
 /**
- * `solana:<address>` with an exact amount when there is one. Never a `reference` or a `memo`: both
- * would put a public marker on the payment.
+ * `solana:<address>`, the address only. No `amount`: the user picks it in their wallet. Never a
+ * `reference` or a `memo`: both would put a public marker on the payment.
  */
-export function solanaPayUri(recipient: string, amountLamports?: number): string {
-  return amountLamports === undefined ? `solana:${recipient}` : `solana:${recipient}?amount=${lamportsToSolString(amountLamports)}`;
-}
+export const solanaPayUri = (recipient: string) => `solana:${recipient}`;
 
 /** Shape check only, to guide typing. The server decides if the address is valid. */
 export const looksLikeAddress = (text: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(text);

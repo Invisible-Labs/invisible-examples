@@ -1,9 +1,12 @@
 # Telegram bot on Cloudflare Workers
 
-> **Real funds.** The bot runs on Solana **Mainnet**: deposits are real SOL (1.5 SOL minimum).
+> **Real funds.** The bot runs on Solana **Mainnet**: deposits are real SOL (one transfer of 1.5 to 100 SOL).
 
-The same bot as [the Node version](..) (`/send`, `/status`, `/refund`, `/recover`, Recovery Code
-message), built for Cloudflare Workers: no server, no disk, no long-running process.
+> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+
+The same bot as [the Node version](..) (`/send <destination> [window]` without an amount, accepted
+range, amount received, `/status`, `/refund`, `/recover`, Recovery Code message), built for
+Cloudflare Workers: no server, no disk, no long-running process.
 
 - Telegram calls the Worker over a **webhook** (grammY `webhookCallback`, `cloudflare-mod`).
 - One **Durable Object** (`TelegramBot`, SQLite storage) keeps

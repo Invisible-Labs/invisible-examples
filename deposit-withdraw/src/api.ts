@@ -58,7 +58,8 @@ export type WithdrawRequest = { amountSol: string; destination: string; private:
 export const api = {
   config: () => call<PublicConfig>("GET", "/api/config", undefined, false),
   state: () => call<AppState>("GET", "/api/state"),
-  privateDeposit: (amountSol: string, requestId: string) => call<Created>("POST", "/api/deposits", { amountSol, requestId }),
+  /** No amount: the user sends any amount in the range, and what arrives is credited. */
+  privateDeposit: (requestId: string) => call<Created>("POST", "/api/deposits", { requestId }),
   withdraw: (request: WithdrawRequest) => call<Created>("POST", "/api/withdrawals", request),
   pay: (id: string) => call<{ operation: OperationView }>("POST", `/api/operations/${encodeURIComponent(id)}/pay`),
   submitSignature: (id: string, signedTransaction: string) =>

@@ -186,7 +186,7 @@ export function App({ session, environment }: { session: WalletSession; environm
       setBusy(false);
     }
   }
-  const deposit = (amountSol: string) => create((id) => api.privateDeposit(amountSol, id));
+  const deposit = () => create((id) => api.privateDeposit(id));
   const withdraw = ({ isPrivate, ...input }: WithdrawInput) => create((id) => api.withdraw({ ...input, private: isPrivate, requestId: id }));
 
   /** "Pay now" / "Sign payment" and "Cancel and refund": one at a time, the result is a sentence under the details. */

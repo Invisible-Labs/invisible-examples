@@ -117,7 +117,8 @@ export function rememberWalletName(name: string | null): void {
 }
 
 /**
- * Builds the deposit: one plain System Program transfer of exactly `amountLamports`. Nothing is
+ * Builds the deposit: one plain System Program transfer of `amountLamports`, the amount the user
+ * chose to pay from their wallet (inside the accepted range; never sent to createTransfer). Nothing is
  * sent. Returns `null` when the RPC endpoint does not give a blockhash (refused, rate limited, offline).
  */
 export async function buildDeposit(account: WalletAccount, to: string, amountLamports: number): Promise<Uint8Array | null> {

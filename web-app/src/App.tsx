@@ -18,7 +18,7 @@ import { buildDeposit, isWalletRejection, sendDeposit } from "./wallet.ts";
 import { WalletButton, WalletDialog } from "./WalletDialog.tsx";
 
 type View = { name: "send" } | { name: "transfers" } | { name: "transfer"; id: string } | { name: "recover" };
-const NOT_STARTED: Progress = { phase: "awaiting_deposit", paidLamports: 0, payoutDeadlineMs: null };
+const NOT_STARTED: Progress = { phase: "awaiting_deposit", receivedLamports: 0, paidLamports: 0, payoutDeadlineMs: null };
 const PAY_NOT_PREPARED_TEXT = "We could not reach the Solana network to prepare the payment. Nothing was sent. Try again in a moment.";
 const PAY_CANCELLED_TEXT = "Payment cancelled in the wallet. Nothing was sent.";
 
@@ -83,6 +83,7 @@ export function App() {
       // No ID, no transfer.
       const userId = await getBrowserUserId().catch(() => null);
       if (userId === null) return setError(NO_BROWSER_USER_ID_MESSAGE);
+      // No amount: the request carries none. The deposit the user sends sets it.
       const transfer = await createTransfer(await clientPromise, { ...input, userId });
       setRows((all) => ({ ...all, [transfer.transferId]: { transfer, progress: NOT_STARTED, result: null, refundable: false, recoveryCode: transfer.recoveryCode } }));
       setView({ name: "transfer", id: transfer.transferId });
@@ -95,18 +96,25 @@ export function App() {
     }
   }
 
-  /** "Pay with wallet": exactly one System Program transfer of the exact amount. */
-  async function pay(row: Row) {
+  /**
+   * "Pay with wallet": exactly one System Program transfer of `amountLamports`, the amount the user
+   * chose to pay from their wallet. It is only used to build this payment, never sent to
+   * createTransfer: the deposit that lands sets the amount of the transfer.
+   */
+  async function pay(row: Row, amountLamports: number | null) {
     const id = row.transfer.transferId;
     if (!wallet.connected) return setWalletOpen(true);
     if (paying.current.has(id) || row.paidWith || row.payUnsure) return;
+    // Outside the range, the deposit would not be credited.
+    const { minDepositLamports, maxDepositLamports } = row.transfer;
+    if (amountLamports === null || amountLamports < minDepositLamports || amountLamports > maxDepositLamports) return;
     // Recheck right before the wallet opens: a late deposit is not credited.
     if (depositWindowRemainingMs(row.transfer.depositExpiresAtMs) <= 0) return;
     paying.current.add(id);
     update(id, { payBusy: true, payNote: undefined });
     const { wallet: payer, account } = wallet.connected;
     try {
-      const transaction = await buildDeposit(account, row.transfer.depositAddress, row.transfer.amountLamports);
+      const transaction = await buildDeposit(account, row.transfer.depositAddress, amountLamports);
       if (transaction === null) return update(id, { payNote: PAY_NOT_PREPARED_TEXT });
       update(id, { paidWith: await sendDeposit(payer, account, transaction) });
     } catch (e) {
@@ -173,7 +181,7 @@ export function App() {
         </div>
         {view.name !== "send" && error && <p role="alert" className="error">{error}</p>}
         {open ? (
-          <TransferView row={open} walletConnected={wallet.connected !== null} onPay={() => pay(open)} onRefund={() => refund(open)} onCheckAgain={() => watch(open.transfer.transferId)} />
+          <TransferView row={open} walletConnected={wallet.connected !== null} onPay={(amountLamports) => pay(open, amountLamports)} onRefund={() => refund(open)} onCheckAgain={() => watch(open.transfer.transferId)} />
         ) : view.name !== "send" && view.name !== "recover" ? (
           <TransferList rows={Object.values(rows).reverse()} onOpen={(id) => go({ name: "transfer", id })} />
         ) : null}

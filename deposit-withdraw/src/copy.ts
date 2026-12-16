@@ -20,6 +20,14 @@ export const PRIVATE_DEPOSIT_OFF_HELP = "Turn on to deposit with no direct link 
 export const PRIVATE_WITHDRAW_HELP = "Your SOL arrives with no direct link on Solana between your wallet here and the address you withdraw to.";
 export const PUBLIC_DEPOSIT_HELP = "Send SOL from any wallet. This deposit is public: anyone can see which wallet funded your wallet here.";
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
+/** A private deposit before anything is credited: its request carries no amount. */
+export const WAITING_FOR_DEPOSIT_TEXT = "Waiting for a deposit";
+export const DEPOSIT_RULE_TEXT =
+  "One transfer, from a wallet you own. The first transfer in this range sets the amount; another amount, a second transfer or a late one is not credited.";
+/** "Send between 1.5 and 100 SOL": the accepted range of a deposit address, inclusive. */
+export const depositRangeText = (minLamports: number, maxLamports: number) => `Send between ${lamportsToSolString(minLamports)} and ${sol(maxLamports)}`;
+/** The amount of an operation, or "Waiting for a deposit" while a private deposit is not credited. */
+export const amountText = (operation: OperationView) => (operation.amountLamports === null ? WAITING_FOR_DEPOSIT_TEXT : sol(operation.amountLamports));
 const TO_SIGN_TEXT = "Waiting for your signature. Nothing leaves your wallet until you sign.";
 
 export const PAYOUT_WINDOW_LABEL: Record<PayoutWindow, string> = { instant: "Instant", "1h": "1 h", "24h": "24 h", "7d": "7 days" };
@@ -42,9 +50,9 @@ export function progressText(operation: OperationView): string {
     case "awaiting_deposit":
       return operation.kind === "deposit" ? awaitingDepositText(operation) : awaitingWithdrawPaymentText(operation);
     case "processing":
-      if (operation.paidLamports > 0) return `${lamportsToSolString(operation.paidLamports)} of ${sol(operation.amountLamports)} sent.`;
-      if (operation.payoutDeadlineMs === null) return "Payment received. It will be sent once matched; this can take a while when activity is low.";
-      return `Payment received. Expected by ${localDayAndTime(operation.payoutDeadlineMs)}.`;
+      if (operation.paidLamports > 0) return `${lamportsToSolString(operation.paidLamports)} of ${amountText(operation)} sent.`;
+      if (operation.payoutDeadlineMs === null) return `${receivedText(operation)} It will be sent once matched; this can take a while when activity is low.`;
+      return `${receivedText(operation)} Expected by ${localDayAndTime(operation.payoutDeadlineMs)}.`;
     case "refunding":
       return `Refund in progress to ${payerWallet(operation)}.`;
     default:
@@ -52,10 +60,15 @@ export function progressText(operation: OperationView): string {
   }
 }
 
+/** "Received 2.5 SOL.": the amount credited, once known. */
+const receivedText = (operation: OperationView) =>
+  operation.receivedLamports === null ? "Payment received." : `Received ${sol(operation.receivedLamports)}.`;
+
 function awaitingDepositText(operation: OperationView): string {
   if (operation.paymentSeen) return PAYMENT_SENT_TEXT;
   if (operation.depositRequest === null) return WINDOW_CLOSED_TEXT;
-  return `Waiting for your payment of exactly ${sol(operation.amountLamports)}.`;
+  const { minLamports, maxLamports } = operation.depositRequest;
+  return `Waiting for your payment. ${depositRangeText(minLamports, maxLamports)}.`;
 }
 
 /** A private withdraw before its deposit is credited: what the user's wallet did so far. */
@@ -73,7 +86,7 @@ function directWithdrawText(operation: OperationView): string {
   switch (state) {
     case "to_sign": return TO_SIGN_TEXT;
     case "signed": return "Withdrawal sent, waiting for confirmation.";
-    case "confirmed": return `Done. ${sol(operation.amountLamports)} sent to ${to}.`;
+    case "confirmed": return `Done. ${amountText(operation)} sent to ${to}.`;
     case "failed": return "This withdrawal failed. Nothing was sent.";
     case "not_sent": return operation.payment?.signature
       ? "This withdrawal did not go through. Check its signature in an explorer before you try again."
@@ -86,12 +99,15 @@ function directWithdrawText(operation: OperationView): string {
 export function outcomeText(operation: OperationView & { outcome: NonNullable<OperationView["outcome"]> }): string {
   const deposit = operation.kind === "deposit";
   switch (operation.outcome) {
-    case "paid":
-      return `Done. ${deposit ? "Your wallet" : "The recipient"} received ${sol(operation.paidLamports)}. Fees are taken from the amount sent.`;
+    case "paid": {
+      const received = operation.receivedLamports ?? operation.amountLamports;
+      const paid = `${deposit ? "Your wallet" : "The recipient"} got ${sol(operation.paidLamports)}`;
+      return received === null ? `Done. ${paid}.` : `Done. Received ${sol(received)}. ${paid} after fees.`;
+    }
     case "refunded":
       return `Refunded: ${sol(operation.refundedLamports ?? 0)} sent back to ${payerWallet(operation)}.`;
     case "expired":
-      return `This ${deposit ? "deposit" : "withdrawal"} expired: no payment of exactly ${sol(operation.amountLamports)} arrived in time. ${deposit ? "Nothing was added to your wallet." : "Nothing was sent to the recipient."}`;
+      return `This ${deposit ? "deposit" : "withdrawal"} expired: no payment in the accepted range arrived in time. ${deposit ? "Nothing was added to your wallet." : "Nothing was sent to the recipient."}`;
     case "failed":
       return "Something went wrong with this transfer. Contact support with its transfer ID.";
     default:
