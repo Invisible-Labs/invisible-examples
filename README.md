@@ -7,6 +7,12 @@ Small, complete apps that send private SOL transfers with
 > **Real funds.** The examples run on Solana **Mainnet**: every transfer moves real SOL
 > (1.5 SOL minimum).
 
+**Try it live:** two examples run as public demos:
+the web app at [invisible-examples-web-app.pages.dev](https://invisible-examples-web-app.pages.dev/),
+and the Telegram bot [@InvisibleDemoBot](https://t.me/InvisibleDemoBot) (open it in Telegram and send
+`/start`). Both move real SOL on Mainnet: 1.5 SOL minimum per transfer, and the payout is the deposit minus the liquidity
+provider fee and the Solana network fees.
+
 | Example                         | What it shows                                                                                                   |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | [`telegram-bot/`](telegram-bot) | Node bot: `/send`, `/status`, `/refund`, `/recover`, Recovery Code message, encrypted storage, resume after restart, deploy |
