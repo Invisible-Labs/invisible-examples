@@ -30,7 +30,7 @@ Node.js `^22.23.4`, `^24.22.1` or `^26.12.1` (the range of the SDK).
 cd deposit-withdraw
 npm ci
 
-# Look around first: fake network, fake SOL, fake sign-in, transfers finish by themselves.
+# Look around first: fake network, fake SOL, automatic fake sign-in, transfers finish by themselves.
 npm run start:fake
 
 # The real thing, on Mainnet, with your Privy app (next section).
@@ -38,7 +38,8 @@ cp .env.example .env    # then set PRIVY_APP_ID and PRIVY_APP_SECRET
 npm start
 ```
 
-Open http://localhost:5180 and press **Sign in**.
+Open http://localhost:5180. With `npm start`, press **Sign in**. With `npm run start:fake`, the page signs in by
+itself with a new fake wallet (kept across reloads; **Sign out** gives a new one).
 
 `npm start` runs the API server (port 8787, this machine only) and the page (port 5180, Vite, which
 forwards `/api` to the server). `npm run server` and `npm run web` start them separately. Without
@@ -179,7 +180,7 @@ click or a repeated request returns the same operation.
 | **No priority fee.** A payment can fail to land when the network is busy; it is then offered again. | `server/walletPayment.ts` | Your fee policy |
 | **The wallet address is read once**, at the user's first request. | `server/accounts.ts` | Your own rule if users can change wallets |
 
-`npm run start:fake` replaces Privy with `test/fakePrivy.ts` (any name signs in, a fake wallet
+`npm run start:fake` replaces Privy with `test/fakePrivy.ts` (the page signs in by itself with a generated name, a fake wallet
 signs after an "Approve" box) and always listens on this machine only.
 
 Embedded wallets that pay through a program (smart wallets, multisigs) cannot use the withdraw
