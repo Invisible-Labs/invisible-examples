@@ -34,6 +34,7 @@
   --modal-width: 440px;
   --modal-gutter: 16px;
   --qr-logo-size: 52px;
+  --qr-size: 232px;
   --eye-size: 22px;
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;
@@ -132,7 +133,10 @@ button.pill:hover { background: var(--line); }
 .warning .icon { width: 15px; height: 15px; margin-top: 2px; }
 .deadline { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: 13px; }
 .timer { font-family: var(--font-mono); color: var(--text); background: var(--control); border-radius: var(--radius-pill); padding: 0 var(--space-2); }
-.private-banner { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.private-banner { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.qr-placeholder { display: grid; place-items: center; align-content: center; gap: var(--space-3); min-height: var(--qr-size); color: var(--text-muted); font-size: 14px; }
+.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--control); border-top-color: var(--blacklight); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .private-tag { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--blacklight); font-weight: 500; font-size: 14px; }
 .more { color: var(--text-muted); font-size: 13px; }
 .more summary { cursor: pointer; width: fit-content; border-radius: var(--space-1); }
@@ -238,6 +242,7 @@ button.pill:hover { background: var(--line); }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  .spinner { animation-duration: 3s; }
 }
 
 /* Fake mode only: the boxes that stand in for Privy's sign-in and confirmation screens. */

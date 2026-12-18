@@ -31,6 +31,17 @@ function transactionLinks(operation: OperationView): { signature: string; label:
   return links;
 }
 
+/** The transactions of an operation, each opened in an explorer. Nothing while there is none. */
+export function TransactionLinks({ operation }: { operation: OperationView }) {
+  const transactions = transactionLinks(operation);
+  if (transactions.length === 0) return null;
+  return (
+    <ul className="tx-links" aria-label="Transactions">
+      {transactions.map(({ signature, label }) => <li key={signature}><ExplorerLink signature={signature} label={label} /></li>)}
+    </ul>
+  );
+}
+
 type Props = {
   operation: OperationView;
   /** Only right after creation, in memory. */
@@ -52,7 +63,6 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
   const done = stepsDone(operation);
   const open = operation.outcome === null;
   const payingDeposit = request !== null && sendBeforeMs > Date.now();
-  const transactions = transactionLinks(operation);
   const recovery = recoveryCode && open && (
     <RecoveryCode
       transferId={operation.id} code={recoveryCode}
@@ -86,11 +96,7 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
               <p className="phase" role="status">{operation.notFollowed ? NOT_FOLLOWED_TEXT : progressText(operation)}</p>
             )}
           </div>
-          {transactions.length > 0 && (
-            <ul className="tx-links" aria-label="Transactions">
-              {transactions.map(({ signature, label }) => <li key={signature}><ExplorerLink signature={signature} label={label} /></li>)}
-            </ul>
-          )}
+          <TransactionLinks operation={operation} />
           {recovery}
           <details className="more">
             <summary>Details</summary>

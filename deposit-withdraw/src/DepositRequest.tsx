@@ -1,13 +1,12 @@
-// The open private deposit, laid out like any deposit modal: QR code, one-time address with a copy
-// button, the accepted range and the time left, a short warning and one big "Copy address". The
-// full rule stays one click away. The request carries no amount: the user picks it in their
+// The open private deposit, laid out like any deposit modal: the time left, QR code, one-time
+// address with a copy button, the accepted range and one big "Copy address". The request carries no amount: the user picks it in their
 // wallet, and the first transfer in the range sets it. The server stops sending the address once
 // the window is too short or SOL was seen on it (a second payment is not credited), and this view
 // goes away.
 import { useEffect, useState, type ReactNode } from "react";
 import { depositRangeText, localTime } from "./copy.ts";
 import { solanaPayUri } from "./money.ts";
-import { AddressField, CopyButton, EyeMark, QrCode } from "./ui.tsx";
+import { AddressField, CopyButton, QrCode } from "./ui.tsx";
 
 const TICK_MS = 1_000;
 
@@ -35,7 +34,6 @@ export function DepositRequest({ address, minLamports, maxLamports, sendBeforeMs
   return (
     <>
       <div className="private-banner">
-        <span className="private-tag"><EyeMark />Private</span>
         <span className="deadline">before {localTime(sendBeforeMs)} <span role="timer" className="timer" aria-label="Time left">{countdown(remaining)}</span></span>
       </div>
       <QrCode uri={solanaPayUri(address)} label="QR code of this deposit address for a mobile wallet" />

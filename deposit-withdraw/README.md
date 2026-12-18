@@ -4,6 +4,8 @@ An app where users sign in with [Privy](https://www.privy.io) (email or social) 
 embedded Solana wallet. The page shows the balance with a **Deposit** and a **Withdraw** button. Each
 opens one compact modal, laid out like the deposit modal of an exchange (token and network, QR code,
 address with a copy button, one big button, a short warning), and each tab gets one switch: **Private**.
+The Deposit tab opens on the wallet address; turning Private on (off by default) fetches a one-time
+private address and shows it in its place, turning it off shows the wallet address again.
 
 - **Off**: the usual flow. Deposit: the user sends SOL to their wallet address. Withdraw: one direct
   transfer to the address they give. Both are public.
@@ -118,7 +120,7 @@ The page never sends a transaction: the wallet only signs, and the server sends.
 
 ### Private deposit
 
-1. The user asks for a deposit address. There is no amount to type: the server calls
+1. The user turns Private on, on the deposit screen. There is no amount to type: the server calls
    `createTransfer` with `destination` = the user's Privy wallet and `userId` = the Privy user id,
    and no amount.
 2. The page shows the one-time deposit address, a QR code of that address only (no amount in it),

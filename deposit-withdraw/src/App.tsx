@@ -162,9 +162,13 @@ export function App({ session, environment }: { session: WalletSession; environm
     }
   }
 
-  /** Runs one request that creates something, once at a time. */
-  async function create(run: (id: string) => Promise<Created>) {
-    if (inFlight.current) return;
+  /**
+   * Runs one request that creates something, once at a time. Answers the id of what was created,
+   * or null. `openAfter`: show it in the modal (a withdrawal); a private deposit stays on the
+   * deposit tab, which shows its address in place of the wallet address.
+   */
+  async function create(run: (id: string) => Promise<Created>, openAfter = true): Promise<string | null> {
+    if (inFlight.current) return null;
     inFlight.current = true;
     setError(null);
     setBusy(true);
@@ -176,25 +180,27 @@ export function App({ session, environment }: { session: WalletSession; environm
       if (notice) setNotes((all) => ({ ...all, [operation.id]: notice }));
       // The operation and its Recovery Code are on screen before the wallet opens.
       await refresh();
-      setModal({ name: "operation", id: operation.id });
+      if (openAfter) setModal({ name: "operation", id: operation.id });
       // A withdrawal: the wallet signs its payment now. Refused or closed: it can be signed later.
       if (state && operation.signRequest) {
         const note = await signPayment(operation, state.account.walletAddress);
         setNotes((all) => ({ ...all, [operation.id]: note }));
         await refresh();
       }
+      return operation.id;
     } catch (failure) {
       // The server answered: nothing was started, the next click is a new request. No answer: the
       // outcome is unknown, so the same id is sent again and the server returns what it did.
       if (failure instanceof ApiFailure && failure.answered) requestId.current = crypto.randomUUID();
       if (failure instanceof ApiFailure && failure.signedOut) void refused();
       setError(failureText(failure));
+      return null;
     } finally {
       inFlight.current = false;
       setBusy(false);
     }
   }
-  const deposit = () => create((id) => api.privateDeposit(id));
+  const deposit = () => create((id) => api.privateDeposit(id), false);
   const withdraw = ({ isPrivate, ...input }: WithdrawInput) => create((id) => api.withdraw({ ...input, private: isPrivate, requestId: id }));
 
   /** "Pay now" / "Sign payment" and "Cancel and refund": one at a time, the result is a sentence under the details. */
@@ -313,7 +319,7 @@ export function App({ session, environment }: { session: WalletSession; environm
                   <DepositTab
                     state={state} busy={busy} error={tab === "deposit" ? error : null}
                     waiting={state.operations.find((operation) => operation.depositRequest !== null)}
-                    onCreate={deposit} onOpen={openOperation}
+                    codes={codes} readAtMs={readAtMs} onCreate={deposit} onOpen={openOperation}
                   />
                 </div>
                 <div hidden={modal?.name !== "tabs" || tab !== "withdraw"}>
