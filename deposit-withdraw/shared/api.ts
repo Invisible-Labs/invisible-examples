@@ -33,6 +33,10 @@ export type OperationView = {
   payoutDeadlineMs: number | null;
   outcome: "paid" | "refunded" | "expired" | "failed" | null;
   refundedLamports: number | null;
+  /** Private, paid: the signatures of the payout transactions (two or three for some instant payouts). */
+  payoutSignatures: string[];
+  /** Private, refunded: the signature of the refund transaction, when the coordinator reports it. */
+  refundSignature: string | null;
   /** The status could not be read for now: nothing is claimed. */
   notFollowed: boolean;
   /** Private deposit: SOL was seen on the deposit address. */

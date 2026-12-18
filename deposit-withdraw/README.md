@@ -233,12 +233,12 @@ test/                 scripted fakes of the SDK, of a Solana RPC and of Privy, a
 
 ## What users are told
 
-- Under the address: one transfer between 1.5 and 100 SOL, before the time shown, from a wallet they
-  own, on the Solana network.
-- One click away, under "Deposit rules": the first transfer in this range sets the amount; another
-  amount, a second transfer or a late one is not credited; a refund goes back to the sending wallet.
-- What is credited is the amount received, shown once it arrives.
-- The Recovery Code is shown once, as soon as the transfer exists. "Recover with a code" refunds a
+- Under the address: one transfer between 1.5 and 100 SOL, before the time shown, from their own
+  wallet. The first transfer in this range sets the amount; another amount, a second transfer or a
+  late one is not credited (this example keeps the screen short and does not spell this out).
+- What is credited is the amount received, shown once it arrives. Each payout, refund and wallet
+  payment links to its transaction on Solscan.
+- The Recovery Code is available once, as soon as the transfer exists, folded under "Recovery code". "Recover with a code" refunds a
   deposit to the wallet that paid it, until the payout is locked.
 - Errors are sentences. No code, no lamports, no raw error reaches the page or a log line with a
   Recovery Code.

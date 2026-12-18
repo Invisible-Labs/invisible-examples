@@ -1,7 +1,7 @@
-// The Recovery Code of a transfer just created: shown until the page reloads, with copy and
-// download. The server answers it once and this page keeps it in memory only: never in storage,
+// The Recovery Code of a transfer just created: folded by default, available until the page
+// reloads, with copy and download. The server answers it once and this page keeps it in memory only: never in storage,
 // never in a URL, never logged.
-import { Block, CopyButton } from "./ui.tsx";
+import { CopyButton } from "./ui.tsx";
 
 type Props = { transferId: string; code: string; summary: string; refundTo: string };
 
@@ -15,13 +15,14 @@ export function RecoveryCode({ transferId, code, summary, refundTo }: Props) {
     URL.revokeObjectURL(link.href);
   };
   return (
-    <Block label="Recovery code" aside={<span className="badge" data-tone="wait">Save it now</span>}>
+    <details className="more recovery">
+      <summary>Recovery code</summary>
       <code className="recovery-code">{code}</code>
       <div className="row">
         <CopyButton text={code} />
         <button type="button" className="pill" onClick={download}>Download</button>
       </div>
-      <p className="help">Shown once. In "Recover with a code" it refunds this transfer to {refundTo}, until the payout is locked. Do not share it.</p>
-    </Block>
+      <p className="help">Shown once. Refunds this transfer to {refundTo} until the payout is locked. Keep it private.</p>
+    </details>
   );
 }

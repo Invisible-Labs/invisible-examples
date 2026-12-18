@@ -7,7 +7,7 @@ import { amountText, NOT_FOLLOWED_TEXT, operationTitle, outcomeText, PAYOUT_WIND
 import { DepositRequest } from "./DepositRequest.tsx";
 import { sol } from "./money.ts";
 import { RecoveryCode } from "./RecoveryCode.tsx";
-import { CopyButton, shortAddress } from "./ui.tsx";
+import { CopyButton, ExplorerLink, shortAddress } from "./ui.tsx";
 
 const STEPS = ["Payment", "Matching", "Delivery"] as const;
 
@@ -19,6 +19,16 @@ function stepsDone(operation: OperationView): number | null {
   // Matched once a payout deadline is known or a first part was sent.
   if (operation.phase === "processing") return operation.paidLamports > 0 || operation.payoutDeadlineMs !== null ? 2 : 1;
   return null;
+}
+
+/** Every transaction of this operation the server knows, to open in an explorer. */
+function transactionLinks(operation: OperationView): { signature: string; label: string }[] {
+  const links: { signature: string; label: string }[] = [];
+  if (operation.payment?.signature) links.push({ signature: operation.payment.signature, label: operation.private ? "Your payment on Solscan" : "Transaction on Solscan" });
+  const many = operation.payoutSignatures.length > 1;
+  operation.payoutSignatures.forEach((signature, index) => links.push({ signature, label: many ? `Delivery ${index + 1} on Solscan` : "Delivery on Solscan" }));
+  if (operation.refundSignature) links.push({ signature: operation.refundSignature, label: "Refund on Solscan" });
+  return links;
 }
 
 type Props = {
@@ -42,6 +52,7 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
   const done = stepsDone(operation);
   const open = operation.outcome === null;
   const payingDeposit = request !== null && sendBeforeMs > Date.now();
+  const transactions = transactionLinks(operation);
   const recovery = recoveryCode && open && (
     <RecoveryCode
       transferId={operation.id} code={recoveryCode}
@@ -75,6 +86,11 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
               <p className="phase" role="status">{operation.notFollowed ? NOT_FOLLOWED_TEXT : progressText(operation)}</p>
             )}
           </div>
+          {transactions.length > 0 && (
+            <ul className="tx-links" aria-label="Transactions">
+              {transactions.map(({ signature, label }) => <li key={signature}><ExplorerLink signature={signature} label={label} /></li>)}
+            </ul>
+          )}
           {recovery}
           <details className="more">
             <summary>Details</summary>
@@ -85,7 +101,6 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
               {operation.outcome === "paid" && <div><dt>Paid out</dt><dd>{sol(operation.paidLamports)}</dd></div>}
               {operation.destination && <div><dt>To</dt><dd className="mono" title={operation.destination}>{shortAddress(operation.destination)}</dd></div>}
               {operation.payoutWindow && <div><dt>Payout window</dt><dd>{PAYOUT_WINDOW_LABEL[operation.payoutWindow]}</dd></div>}
-              {operation.payment?.signature && <div><dt>Payment</dt><dd><CopyButton text={operation.payment.signature} label="Copy signature" /></dd></div>}
               {operation.private && <div><dt>Transfer ID</dt><dd><CopyButton text={operation.id} /></dd></div>}
             </dl>
           </details>

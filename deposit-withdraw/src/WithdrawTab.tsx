@@ -95,7 +95,6 @@ export function WithdrawTab({ state, busy, signing, error, onWithdraw }: Props) 
       <dl className="summary">
         <div><dt>Network fee</dt><dd>{sol(fee)}</dd></div>
         <div><dt>Recipient gets</dt><dd>{received}</dd></div>
-        {isPrivate && <div><dt>Private range</dt><dd>{range}</dd></div>}
       </dl>
       {error && <p role="alert" className="error">{error}</p>}
       {confirming && missing === null && amountLamports !== null && (

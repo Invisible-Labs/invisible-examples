@@ -11,6 +11,8 @@ const QR_SIZE_PX = 232;
 const QR_ERROR_CORRECTION = "H";
 const TOKEN = "SOL";
 const NETWORK = "Solana";
+/** Solscan, Mainnet: where a transaction signature is shown to the user. */
+const EXPLORER_TX_URL = "https://solscan.io/tx/";
 
 /** "7xKX...sAsU": enough to recognise an address, never enough to copy it by hand. */
 export const shortAddress = (address: string) =>
@@ -24,6 +26,7 @@ const ICON_PATHS = {
   shield: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z",
   close: "M6 6l12 12M18 6L6 18",
   warning: "M12 4l9 16H3zM12 10v4m0 3v.01",
+  external: "M14 5h5v5M19 5l-8 8M17 14v5H5V7h5",
 } as const;
 
 export function Icon({ name }: { name: keyof typeof ICON_PATHS }) {
@@ -88,14 +91,14 @@ export function PrivateSwitch({ id, help, checked, onChange }: { id: string; hel
   );
 }
 
-/** The token and the network, as in an exchange deposit screen. This app moves SOL on Solana only, so they are fixed. */
+/** The token and its network, in one small badge. This app moves SOL on Solana only, so there is nothing to choose. */
 export function AssetRow() {
-  return (
-    <div className="asset-row">
-      <div className="asset-field"><span className="asset-label">Token</span><span className="asset-value"><span className="token-dot" aria-hidden="true" />{TOKEN}</span></div>
-      <div className="asset-field"><span className="asset-label">Network</span><span className="asset-value"><span className="network-dot" aria-hidden="true" />{NETWORK}</span></div>
-    </div>
-  );
+  return <span className="asset-pill"><span className="token-dot" aria-hidden="true" />{TOKEN}<span className="asset-network">{NETWORK}</span></span>;
+}
+
+/** A transaction in a block explorer, opened in a new tab. */
+export function ExplorerLink({ signature, label }: { signature: string; label: string }) {
+  return <a className="link-button" href={`${EXPLORER_TX_URL}${signature}`} target="_blank" rel="noreferrer">{label}<Icon name="external" /></a>;
 }
 
 /** An address in a field, with a copy button inside it. */

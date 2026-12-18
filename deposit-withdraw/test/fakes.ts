@@ -222,7 +222,7 @@ export class FakeWorld {
     } else if (outcome === "refunded") {
       const refundedLamports = received! - FEE_LAMPORTS;
       if (item.payer) this.credit(item.payer, refundedLamports);
-      result = { transferId, outcome, signature: null, refundedLamports };
+      result = { transferId, outcome, signature: `fake-refund-${transferId}`, refundedLamports };
     } else {
       result = { transferId, outcome };
     }

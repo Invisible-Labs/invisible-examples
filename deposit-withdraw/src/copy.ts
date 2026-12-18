@@ -23,14 +23,10 @@ export const PUBLIC_WITHDRAW_HELP = "Off: anyone can see that your wallet here p
 /** The two short lines under a deposit address. */
 export const NETWORK_WARNING_TEXT = "Send only SOL on the Solana network. Anything else may be lost.";
 export const PUBLIC_DEPOSIT_RULE_TEXT = "Send SOL from any wallet or exchange. Any amount.";
-export const WITHDRAW_WARNING_TEXT = "Check the address before you confirm. A withdrawal cannot be reversed.";
-/** A private deposit address: who may pay it. A refund goes back to the paying wallet. */
-export const PRIVATE_DEPOSIT_PAYER_TEXT = "Pay from a regular wallet you own, not an exchange, a multisig or a smart wallet: a refund goes back to the sending wallet.";
+export const WITHDRAW_WARNING_TEXT = "Check the address. Withdrawals cannot be reversed.";
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
 /** A private deposit before anything is credited: its request carries no amount. */
 export const WAITING_FOR_DEPOSIT_TEXT = "Waiting for a deposit";
-export const DEPOSIT_RULE_TEXT =
-  "One transfer, from a wallet you own. The first transfer in this range sets the amount; another amount, a second transfer or a late one is not credited.";
 /** "Send between 1.5 and 100 SOL": the accepted range of a deposit address, inclusive. */
 export const depositRangeText = (minLamports: number, maxLamports: number) => `Send between ${lamportsToSolString(minLamports)} and ${sol(maxLamports)}`;
 /** The amount of an operation, or "Waiting for a deposit" while a private deposit is not credited. */

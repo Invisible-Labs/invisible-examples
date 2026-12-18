@@ -5,9 +5,9 @@
 // the window is too short or SOL was seen on it (a second payment is not credited), and this view
 // goes away.
 import { useEffect, useState, type ReactNode } from "react";
-import { DEPOSIT_RULE_TEXT, depositRangeText, localTime, NETWORK_WARNING_TEXT, PRIVATE_DEPOSIT_PAYER_TEXT } from "./copy.ts";
+import { depositRangeText, localTime } from "./copy.ts";
 import { solanaPayUri } from "./money.ts";
-import { AddressField, CopyButton, EyeMark, QrCode, Warning } from "./ui.tsx";
+import { AddressField, CopyButton, EyeMark, QrCode } from "./ui.tsx";
 
 const TICK_MS = 1_000;
 
@@ -43,13 +43,7 @@ export function DepositRequest({ address, minLamports, maxLamports, sendBeforeMs
         <span className="field-label">One-time deposit address</span>
         <AddressField address={address} />
       </div>
-      <p className="help">{depositRangeText(minLamports, maxLamports)}, in one transfer from a wallet you own.</p>
-      <Warning>{NETWORK_WARNING_TEXT}</Warning>
-      <details className="more">
-        <summary>Deposit rules</summary>
-        <p className="help">{DEPOSIT_RULE_TEXT}</p>
-        <p className="help">{PRIVATE_DEPOSIT_PAYER_TEXT}</p>
-      </details>
+      <p className="help">{depositRangeText(minLamports, maxLamports)}, in one transfer from your own wallet.</p>
       {children}
       <CopyButton text={address} label="Copy address" big />
     </>
