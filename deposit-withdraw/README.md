@@ -1,7 +1,9 @@
 # Deposit and withdraw with a Private toggle, with Privy embedded wallets
 
 An app where users sign in with [Privy](https://www.privy.io) (email or social) and each gets an
-embedded Solana wallet. Its Deposit screen and its Withdraw screen each get one switch: **Private**.
+embedded Solana wallet. The page shows the balance with a **Deposit** and a **Withdraw** button. Each
+opens one compact modal, laid out like the deposit modal of an exchange (token and network, QR code,
+address with a copy button, one big button, a short warning), and each tab gets one switch: **Private**.
 
 - **Off**: the usual flow. Deposit: the user sends SOL to their wallet address. Withdraw: one direct
   transfer to the address they give. Both are public.
@@ -223,6 +225,7 @@ server/
   store.ts            the JSON file database
 shared/api.ts         what the API answers
 src/                  the page (React, one CSS file, no Invisible SDK, no secret)
+  ui.tsx              shared pieces: the modal (a native <dialog>), the Private switch, the QR code
   session/            sign-in and wallet: PrivySession.tsx (Privy), FakeSession.tsx (fake mode)
 test/                 scripted fakes of the SDK, of a Solana RPC and of Privy, and the tests
                       (privy.test.ts runs the real Privy library against a local stand-in)
@@ -230,9 +233,10 @@ test/                 scripted fakes of the SDK, of a Solana RPC and of Privy, a
 
 ## What users are told
 
-- One transfer between 1.5 and 100 SOL, before the time shown, from a wallet they own. The first
-  transfer in this range sets the amount.
-- Another amount, a second transfer or a late one is not credited.
+- Under the address: one transfer between 1.5 and 100 SOL, before the time shown, from a wallet they
+  own, on the Solana network.
+- One click away, under "Deposit rules": the first transfer in this range sets the amount; another
+  amount, a second transfer or a late one is not credited; a refund goes back to the sending wallet.
 - What is credited is the amount received, shown once it arrives.
 - The Recovery Code is shown once, as soon as the transfer exists. "Recover with a code" refunds a
   deposit to the wallet that paid it, until the payout is locked.

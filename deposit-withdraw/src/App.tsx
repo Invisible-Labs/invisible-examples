@@ -1,11 +1,12 @@
-// One card: a user signed in with Privy, their embedded Solana wallet, a Deposit tab and a
-// Withdraw tab, each with a Private toggle. The Invisible SDK runs on the server
-// (server/operations.ts); this page asks, shows what the server reports, and hands the wallet the
+// One card: a user signed in with Privy, their embedded Solana wallet and its balance, with a
+// Deposit and a Withdraw button. Each opens one compact modal, like the deposit modal of an
+// exchange, with a Deposit tab and a Withdraw tab, each with a Private switch. The Invisible SDK
+// runs on the server (server/operations.ts); this page asks, shows what the server reports, and hands the wallet the
 // one transaction the server built when a withdrawal must be paid.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppState, Created, Environment, OperationView } from "../shared/api.ts";
 import { api, ApiFailure, failureText, setAccessTokenSource } from "./api.ts";
-import { BALANCE_UNKNOWN_TEXT, isActive, statusBadge } from "./copy.ts";
+import { BALANCE_UNKNOWN_TEXT, isActive, operationTitle, statusBadge } from "./copy.ts";
 import { DepositTab } from "./DepositTab.tsx";
 import { sol } from "./money.ts";
 import { OperationDetail } from "./OperationDetail.tsx";
@@ -13,11 +14,16 @@ import { OperationList } from "./OperationList.tsx";
 import { RecoveryCodeForm } from "./RecoveryCodeForm.tsx";
 import { WalletUnavailable, type WalletSession } from "./session/types.ts";
 import { SignIn } from "./SignIn.tsx";
-import { Block, Icon, shortAddress } from "./ui.tsx";
+import { CloseButton, Icon, Modal, shortAddress } from "./ui.tsx";
 import { WithdrawTab, type WithdrawInput } from "./WithdrawTab.tsx";
 
 type Tab = "deposit" | "withdraw";
-type View = { name: "home" } | { name: "list" } | { name: "operation"; id: string } | { name: "recover" };
+/** What the page card shows. */
+type View = { name: "home" } | { name: "list" } | { name: "recover" };
+/** What the modal shows: the Deposit and Withdraw tabs, or one transfer. */
+type ModalView = { name: "tabs" } | { name: "operation"; id: string };
+const MODAL_TITLE_ID = "modal-title";
+const TAB_TITLE: Record<Tab, string> = { deposit: "Deposit SOL", withdraw: "Withdraw SOL" };
 const TABS = [["deposit", "Deposit"], ["withdraw", "Withdraw"]] as const satisfies readonly (readonly [Tab, string])[];
 /** How often the page asks the server again: often while something moves, rarely otherwise. */
 const ACTIVE_POLL_MS = 2_000;
@@ -51,6 +57,7 @@ export function App({ session, environment }: { session: WalletSession; environm
   const [readAtMs, setReadAtMs] = useState(0);
   const [tab, setTab] = useState<Tab>("deposit");
   const [view, setView] = useState<View>({ name: "home" });
+  const [modal, setModal] = useState<ModalView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** Recovery Codes of transfers created since the page loaded. Memory only. */
@@ -88,6 +95,7 @@ export function App({ session, environment }: { session: WalletSession; environm
     setCodes({});
     setNotes({});
     setView({ name: "home" });
+    setModal(null);
     setError(null);
     setWalletPending(false);
     setWaitingText(null);
@@ -168,7 +176,7 @@ export function App({ session, environment }: { session: WalletSession; environm
       if (notice) setNotes((all) => ({ ...all, [operation.id]: notice }));
       // The operation and its Recovery Code are on screen before the wallet opens.
       await refresh();
-      setView({ name: "operation", id: operation.id });
+      setModal({ name: "operation", id: operation.id });
       // A withdrawal: the wallet signs its payment now. Refused or closed: it can be signed later.
       if (state && operation.signRequest) {
         const note = await signPayment(operation, state.account.walletAddress);
@@ -212,7 +220,7 @@ export function App({ session, environment }: { session: WalletSession; environm
 
   // Move keyboard and screen-reader focus to the title of the view just opened.
   const heading = useRef<HTMLHeadingElement>(null);
-  const viewKey = view.name === "operation" ? view.id : view.name;
+  const viewKey = view.name;
   const firstView = useRef(true);
   useEffect(() => {
     if (firstView.current) firstView.current = false;
@@ -222,10 +230,17 @@ export function App({ session, environment }: { session: WalletSession; environm
     setError(null);
     setView(next);
   };
+  const openModal = (next: ModalView, nextTab?: Tab) => {
+    setError(null);
+    if (nextTab) setTab(nextTab);
+    setModal(next);
+  };
+  const openOperation = (id: string) => openModal({ name: "operation", id });
+  const closeModal = useCallback(() => setModal(null), []);
 
-  const open = state && view.name === "operation" ? state.operations.find((operation) => operation.id === view.id) : undefined;
+  const open = state && modal?.name === "operation" ? state.operations.find((operation) => operation.id === modal.id) : undefined;
   const badge = open && statusBadge(open);
-  const title = !state ? (session.signedIn ? "Your wallet" : "Sign in") : open ? "Transfer" : view.name === "recover" ? "Recover with a code" : view.name === "list" ? "Your transfers" : null;
+  const title = !state ? (session.signedIn ? "Your wallet" : "Sign in") : view.name === "recover" ? "Recover with a code" : view.name === "list" ? "Your transfers" : null;
 
   return (
     <>
@@ -248,21 +263,9 @@ export function App({ session, environment }: { session: WalletSession; environm
               {state && <button type="button" className="icon-button" aria-label="Back" onClick={() => go({ name: "home" })}><Icon name="back" /></button>}
               <h1 ref={heading} tabIndex={-1}>{title}</h1>
             </div>
-            {badge && <span className="badge" data-tone={badge.tone}>{badge.label}</span>}
           </div>
         ) : (
-          // Radio buttons: arrow keys and screen readers work without any script.
-          <>
-            <h1 ref={heading} tabIndex={-1} className="visually-hidden">Deposit and withdraw</h1>
-            <div className="segmented tabs" role="radiogroup" aria-label="Deposit or withdraw">
-              {TABS.map(([value, label]) => (
-                <label key={value}>
-                  <input type="radio" name="tab" value={value} checked={tab === value} onChange={() => { setError(null); setTab(value); }} />
-                  <span>{label}</span>
-                </label>
-              ))}
-            </div>
-          </>
+          <h1 ref={heading} tabIndex={-1} className="visually-hidden">Your wallet</h1>
         )}
 
         {!session.ready || (session.signedIn && !state) ? (
@@ -271,41 +274,69 @@ export function App({ session, environment }: { session: WalletSession; environm
           <SignIn error={error} onSignIn={session.signIn} />
         ) : (
           <>
-            {/* Both tabs stay mounted so their fields survive a visit to another view. */}
-            <div className="stack" hidden={view.name !== "home"}>
-              <Block label="Balance">
+            {view.name === "home" && (
+              <div className="wallet-home">
+                <span className="field-label">Balance</span>
                 {state.balanceLamports === null
                   ? <p className="help balance-unknown">{BALANCE_UNKNOWN_TEXT}</p>
                   : <strong className="balance" data-lamports={state.balanceLamports}>{sol(state.balanceLamports).replace(" SOL", "")} <small>SOL</small></strong>}
-              </Block>
-              <div hidden={tab !== "deposit"}>
-                <DepositTab
-                  state={state} busy={busy} error={tab === "deposit" ? error : null}
-                  waiting={state.operations.find((operation) => operation.depositRequest !== null)}
-                  onCreate={deposit} onOpen={(id) => go({ name: "operation", id })}
-                />
+                <div className="home-actions">
+                  <button type="button" className="action open-deposit" onClick={() => openModal({ name: "tabs" }, "deposit")}>Deposit</button>
+                  <button type="button" className="action secondary open-withdraw" onClick={() => openModal({ name: "tabs" }, "withdraw")}>Withdraw</button>
+                </div>
               </div>
-              <div hidden={tab !== "withdraw"}>
-                <WithdrawTab state={state} busy={busy} signing={signing} error={tab === "withdraw" ? error : null} onWithdraw={withdraw} />
-              </div>
-            </div>
-            {open ? (
-              <OperationDetail
-                key={open.id} operation={open} recoveryCode={codes[open.id]} readAtMs={readAtMs}
-                busy={acting?.id === open.id ? acting.action : null} signing={signing} note={notes[open.id] || null}
-                onPay={() => act(open, "pay")} onRefund={() => act(open, "refund")}
-              />
-            ) : view.name === "operation" || view.name === "list" ? (
-              <OperationList operations={state.operations} onOpen={(id) => go({ name: "operation", id })} />
-            ) : null}
+            )}
+            {view.name === "list" && <OperationList operations={state.operations} onOpen={openOperation} />}
             {view.name === "recover" && <RecoveryCodeForm />}
+
+            <Modal open={modal !== null} labelledBy={MODAL_TITLE_ID} onClose={closeModal}>
+              <div className="modal-head">
+                <div className="card-title">
+                  {open && <button type="button" className="icon-button" aria-label="Back" onClick={() => openModal({ name: "tabs" })}><Icon name="back" /></button>}
+                  <h2 id={MODAL_TITLE_ID}>{open ? operationTitle(open) : modal?.name === "operation" ? "Transfer" : TAB_TITLE[tab]}</h2>
+                  {badge && <span className="badge" data-tone={badge.tone}>{badge.label}</span>}
+                </div>
+                <CloseButton onClose={closeModal} />
+              </div>
+              {/* Radio buttons: arrow keys and screen readers work without any script. */}
+              <div className="tabs" role="radiogroup" aria-label="Deposit or withdraw" hidden={modal?.name !== "tabs"}>
+                {TABS.map(([value, label]) => (
+                  <label key={value}>
+                    <input type="radio" name="tab" value={value} checked={tab === value} onChange={() => { setError(null); setTab(value); }} />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="modal-content">
+                {/* Both tabs stay mounted so their fields survive a visit to a transfer. */}
+                <div hidden={modal?.name !== "tabs" || tab !== "deposit"}>
+                  <DepositTab
+                    state={state} busy={busy} error={tab === "deposit" ? error : null}
+                    waiting={state.operations.find((operation) => operation.depositRequest !== null)}
+                    onCreate={deposit} onOpen={openOperation}
+                  />
+                </div>
+                <div hidden={modal?.name !== "tabs" || tab !== "withdraw"}>
+                  <WithdrawTab state={state} busy={busy} signing={signing} error={tab === "withdraw" ? error : null} onWithdraw={withdraw} />
+                </div>
+                {open ? (
+                  <OperationDetail
+                    key={open.id} operation={open} recoveryCode={codes[open.id]} readAtMs={readAtMs}
+                    busy={acting?.id === open.id ? acting.action : null} signing={signing} note={notes[open.id] || null}
+                    onPay={() => act(open, "pay")} onRefund={() => act(open, "refund")}
+                  />
+                ) : modal?.name === "operation" ? (
+                  <p className="empty">This transfer is no longer listed.</p>
+                ) : null}
+              </div>
+            </Modal>
           </>
         )}
       </main>
 
       {state && (
         <nav className="links" aria-label="Pages">
-          {view.name !== "home" && <button type="button" onClick={() => go({ name: "home" })}>Deposit and withdraw</button>}
+          {view.name !== "home" && <button type="button" onClick={() => go({ name: "home" })}>Wallet</button>}
           {view.name !== "list" && <button type="button" onClick={() => go({ name: "list" })}>Your transfers</button>}
           {view.name !== "recover" && <button type="button" onClick={() => go({ name: "recover" })}>Recover with a code</button>}
         </nav>

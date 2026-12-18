@@ -15,15 +15,13 @@ export function RecoveryCode({ transferId, code, summary, refundTo }: Props) {
     URL.revokeObjectURL(link.href);
   };
   return (
-    <Block label="Your Recovery Code" aside={<span className="badge" data-tone="wait">Save it now</span>}>
+    <Block label="Recovery code" aside={<span className="badge" data-tone="wait">Save it now</span>}>
       <code className="recovery-code">{code}</code>
       <div className="row">
         <CopyButton text={code} />
         <button type="button" className="pill" onClick={download}>Download</button>
       </div>
-      <p className="help">
-        Not shown again after a reload. In "Recover with a code", it refunds this transfer to {refundTo}, until the payout is locked. Do not share it.
-      </p>
+      <p className="help">Shown once. In "Recover with a code" it refunds this transfer to {refundTo}, until the payout is locked. Do not share it.</p>
     </Block>
   );
 }

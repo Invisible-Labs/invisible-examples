@@ -15,10 +15,17 @@ const localDayAndTime = (ms: number) =>
 export const NOT_FOLLOWED_TEXT = "We could not check this transfer. Your funds are not affected.";
 export const WINDOW_CLOSED_TEXT = "This deposit window has closed. Do not send anything to this address. Start a new deposit.";
 export const PAYMENT_SENT_TEXT = "Payment sent, waiting for confirmation.";
-export const PRIVATE_DEPOSIT_HELP = "Your SOL arrives with no direct link on Solana between the wallet you pay from and your wallet here.";
-export const PRIVATE_DEPOSIT_OFF_HELP = "Turn on to deposit with no direct link on Solana between the wallet you pay from and your wallet here.";
-export const PRIVATE_WITHDRAW_HELP = "Your SOL arrives with no direct link on Solana between your wallet here and the address you withdraw to.";
-export const PUBLIC_DEPOSIT_HELP = "Send SOL from any wallet. This deposit is public: anyone can see which wallet funded your wallet here.";
+// The Private row: one sentence each, no jargon.
+export const PRIVATE_DEPOSIT_HELP = "No public link between the wallet you pay from and your wallet here.";
+export const PUBLIC_DEPOSIT_HELP = "Off: anyone can see which wallet funded your wallet here.";
+export const PRIVATE_WITHDRAW_HELP = "No public link between your wallet here and the address you send to.";
+export const PUBLIC_WITHDRAW_HELP = "Off: anyone can see that your wallet here paid this address.";
+/** The two short lines under a deposit address. */
+export const NETWORK_WARNING_TEXT = "Send only SOL on the Solana network. Anything else may be lost.";
+export const PUBLIC_DEPOSIT_RULE_TEXT = "Send SOL from any wallet or exchange. Any amount.";
+export const WITHDRAW_WARNING_TEXT = "Check the address before you confirm. A withdrawal cannot be reversed.";
+/** A private deposit address: who may pay it. A refund goes back to the paying wallet. */
+export const PRIVATE_DEPOSIT_PAYER_TEXT = "Pay from a regular wallet you own, not an exchange, a multisig or a smart wallet: a refund goes back to the sending wallet.";
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
 /** A private deposit before anything is credited: its request carries no amount. */
 export const WAITING_FOR_DEPOSIT_TEXT = "Waiting for a deposit";
