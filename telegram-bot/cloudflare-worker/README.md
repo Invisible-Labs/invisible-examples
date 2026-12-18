@@ -4,6 +4,8 @@
 
 > Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
 
+**Live demo:** [@InvisibleDemoBot](https://t.me/InvisibleDemoBot) runs this Worker.
+
 The same bot as [the Node version](..) (`/send <destination> [window]` without an amount, accepted
 range, amount received, `/status`, `/refund`, `/recover`, Recovery Code message), built for
 Cloudflare Workers: no server, no disk, no long-running process.
