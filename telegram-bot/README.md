@@ -5,7 +5,9 @@ Recovery Code, and reports the amount received and the outcome. One file: [`src/
 
 > Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
 
-**Live demo:** _link added once deployed._
+**Live demo:** [@InvisibleDemoBot](https://t.me/InvisibleDemoBot), on Solana Mainnet with real SOL.
+It runs the [Cloudflare Workers variant](cloudflare-worker): private chats only, at most 2 open
+transfers per chat.
 
 > **Real funds.** The bot runs on Solana **Mainnet**: users send real SOL (one transfer of 1.5 to 100 SOL).
 

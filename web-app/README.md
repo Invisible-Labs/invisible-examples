@@ -1,6 +1,6 @@
 # Web app: private SOL transfer with a wallet
 
-**Live demo:** _link added once deployed._
+**Live demo:** [invisible-examples-web-app.pages.dev](https://invisible-examples-web-app.pages.dev/) (Solana Mainnet, real SOL).
 
 > **Real funds.** The page runs on Solana **Mainnet**: deposits are real SOL (1.5 to 100 SOL).
 
