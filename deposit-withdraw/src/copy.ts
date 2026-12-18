@@ -155,3 +155,34 @@ export function statusBadge(operation: OperationView): Badge {
 /** Still moving: the page checks it often. */
 export const isActive = (operation: OperationView) =>
   operation.private ? operation.outcome === null : operation.payment?.state === "signed" || operation.payment?.state === "to_sign";
+
+/** The compact status of an operation, as an exchange shows it: one word, one short line. */
+export type CompactStatus = { headline: string; line: string; tone: Badge["tone"] };
+
+/** A private deposit whose address closed before any payment: a new one is needed. */
+export const depositWindowClosed = (operation: OperationView) =>
+  operation.kind === "deposit" && operation.outcome === null && operation.phase === "awaiting_deposit" && !operation.paymentSeen && operation.depositRequest === null;
+
+/** Over: nothing will change any more, a new one can start. */
+export const isFinished = (operation: OperationView) => !isActive(operation) || depositWindowClosed(operation);
+
+export function compactStatus(operation: OperationView): CompactStatus {
+  const { tone, label } = statusBadge(operation);
+  const deposit = operation.kind === "deposit";
+  if (operation.private && operation.outcome === "paid") {
+    const gross = operation.receivedLamports ?? operation.amountLamports;
+    const fees = gross === null ? "" : ` · fees ${sol(gross - operation.paidLamports)}`;
+    return { headline: "Delivered", line: `${sol(operation.paidLamports)} ${deposit ? "received" : "delivered"}${fees}`, tone };
+  }
+  if (operation.private && operation.outcome === null && !operation.notFollowed && operation.phase === "processing") {
+    const received = operation.receivedLamports === null ? "" : `${sol(operation.receivedLamports)} · `;
+    const line = operation.paidLamports > 0
+      ? `${lamportsToSolString(operation.paidLamports)} of ${amountText(operation)} sent`
+      : operation.payoutDeadlineMs !== null ? `${received}expected by ${localDayAndTime(operation.payoutDeadlineMs)}` : `${received}waiting for a match`;
+    return { headline: "Payment received", line, tone };
+  }
+  if (deposit && operation.outcome === null && operation.paymentSeen) return { headline: "Payment detected", line: "Waiting for confirmation.", tone };
+  if (depositWindowClosed(operation)) return { headline: "Expired", line: "The address closed before any payment. Do not send to it.", tone: "quiet" };
+  const line = operation.outcome !== null ? outcomeText({ ...operation, outcome: operation.outcome }) : operation.notFollowed ? NOT_FOLLOWED_TEXT : progressText(operation);
+  return { headline: label, line, tone };
+}

@@ -3,10 +3,10 @@
 // exchange, with a Deposit tab and a Withdraw tab, each with a Private switch. The Invisible SDK
 // runs on the server (server/operations.ts); this page asks, shows what the server reports, and hands the wallet the
 // one transaction the server built when a withdrawal must be paid.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AppState, Created, Environment, OperationView } from "../shared/api.ts";
 import { api, ApiFailure, failureText, setAccessTokenSource } from "./api.ts";
-import { BALANCE_UNKNOWN_TEXT, isActive, operationTitle, statusBadge } from "./copy.ts";
+import { BALANCE_UNKNOWN_TEXT, isActive, isFinished, operationTitle } from "./copy.ts";
 import { DepositTab } from "./DepositTab.tsx";
 import { sol } from "./money.ts";
 import { OperationDetail } from "./OperationDetail.tsx";
@@ -164,10 +164,10 @@ export function App({ session, environment }: { session: WalletSession; environm
 
   /**
    * Runs one request that creates something, once at a time. Answers the id of what was created,
-   * or null. `openAfter`: show it in the modal (a withdrawal); a private deposit stays on the
-   * deposit tab, which shows its address in place of the wallet address.
+   * or null. `onCreated` runs as soon as it exists, before the wallet opens: the tab that started
+   * it follows it in place.
    */
-  async function create(run: (id: string) => Promise<Created>, openAfter = true): Promise<string | null> {
+  async function create(run: (id: string) => Promise<Created>, onCreated?: (id: string) => void): Promise<string | null> {
     if (inFlight.current) return null;
     inFlight.current = true;
     setError(null);
@@ -180,7 +180,7 @@ export function App({ session, environment }: { session: WalletSession; environm
       if (notice) setNotes((all) => ({ ...all, [operation.id]: notice }));
       // The operation and its Recovery Code are on screen before the wallet opens.
       await refresh();
-      if (openAfter) setModal({ name: "operation", id: operation.id });
+      onCreated?.(operation.id);
       // A withdrawal: the wallet signs its payment now. Refused or closed: it can be signed later.
       if (state && operation.signRequest) {
         const note = await signPayment(operation, state.account.walletAddress);
@@ -200,8 +200,15 @@ export function App({ session, environment }: { session: WalletSession; environm
       setBusy(false);
     }
   }
-  const deposit = () => create((id) => api.privateDeposit(id), false);
-  const withdraw = ({ isPrivate, ...input }: WithdrawInput) => create((id) => api.withdraw({ ...input, private: isPrivate, requestId: id }));
+  const deposit = () => create((id) => api.privateDeposit(id));
+  const withdraw = ({ isPrivate, ...input }: WithdrawInput) => create((id) => api.withdraw({ ...input, private: isPrivate, requestId: id }), setWithdrawShown);
+  /** The withdrawal followed in place on the Withdraw tab; "Done" or "New withdrawal" go back to an empty form. */
+  const [withdrawShown, setWithdrawShown] = useState<string | null>(null);
+  const [withdrawFormKey, setWithdrawFormKey] = useState(0);
+  const resetWithdraw = () => {
+    setWithdrawShown(null);
+    setWithdrawFormKey((key) => key + 1);
+  };
 
   /** "Pay now" / "Sign payment" and "Cancel and refund": one at a time, the result is a sentence under the details. */
   async function act(operation: OperationView, action: "pay" | "refund") {
@@ -245,7 +252,17 @@ export function App({ session, environment }: { session: WalletSession; environm
   const closeModal = useCallback(() => setModal(null), []);
 
   const open = state && modal?.name === "operation" ? state.operations.find((operation) => operation.id === modal.id) : undefined;
-  const badge = open && statusBadge(open);
+  const withdrawing = state && withdrawShown ? state.operations.find((operation) => operation.id === withdrawShown) : undefined;
+  /** One operation, in place in the modal: its address, then its compact status, then `footer`. */
+  const renderOperation = (operation: OperationView, footer: ReactNode) => (
+    <OperationDetail
+      key={operation.id} operation={operation} recoveryCode={codes[operation.id]} readAtMs={readAtMs}
+      busy={acting?.id === operation.id ? acting.action : null} signing={signing} note={notes[operation.id] || null}
+      onPay={() => act(operation, "pay")} onRefund={() => act(operation, "refund")}
+    >
+      {footer}
+    </OperationDetail>
+  );
   const title = !state ? (session.signedIn ? "Your wallet" : "Sign in") : view.name === "recover" ? "Recover with a code" : view.name === "list" ? "Your transfers" : null;
 
   return (
@@ -298,9 +315,7 @@ export function App({ session, environment }: { session: WalletSession; environm
             <Modal open={modal !== null} labelledBy={MODAL_TITLE_ID} onClose={closeModal}>
               <div className="modal-head">
                 <div className="card-title">
-                  {open && <button type="button" className="icon-button" aria-label="Back" onClick={() => openModal({ name: "tabs" })}><Icon name="back" /></button>}
                   <h2 id={MODAL_TITLE_ID}>{open ? operationTitle(open) : modal?.name === "operation" ? "Transfer" : TAB_TITLE[tab]}</h2>
-                  {badge && <span className="badge" data-tone={badge.tone}>{badge.label}</span>}
                 </div>
                 <CloseButton onClose={closeModal} />
               </div>
@@ -314,24 +329,26 @@ export function App({ session, environment }: { session: WalletSession; environm
                 ))}
               </div>
               <div className="modal-content">
-                {/* Both tabs stay mounted so their fields survive a visit to a transfer. */}
+                {/* Both tabs stay mounted so their fields survive a switch of tab. */}
                 <div hidden={modal?.name !== "tabs" || tab !== "deposit"}>
                   <DepositTab
                     state={state} busy={busy} error={tab === "deposit" ? error : null}
                     waiting={state.operations.find((operation) => operation.depositRequest !== null)}
-                    codes={codes} readAtMs={readAtMs} onCreate={deposit} onOpen={openOperation}
+                    onCreate={deposit} renderOperation={renderOperation} onDone={closeModal}
                   />
                 </div>
                 <div hidden={modal?.name !== "tabs" || tab !== "withdraw"}>
-                  <WithdrawTab state={state} busy={busy} signing={signing} error={tab === "withdraw" ? error : null} onWithdraw={withdraw} />
+                  {withdrawing ? renderOperation(withdrawing, (
+                    <>
+                      {isFinished(withdrawing) && <button type="button" className="action" onClick={resetWithdraw}>New withdrawal</button>}
+                      <button type="button" className="action secondary" onClick={() => { resetWithdraw(); closeModal(); }}>Done</button>
+                    </>
+                  )) : (
+                    <WithdrawTab key={withdrawFormKey} state={state} busy={busy} signing={signing} error={tab === "withdraw" ? error : null} onWithdraw={withdraw} />
+                  )}
                 </div>
-                {open ? (
-                  <OperationDetail
-                    key={open.id} operation={open} recoveryCode={codes[open.id]} readAtMs={readAtMs}
-                    busy={acting?.id === open.id ? acting.action : null} signing={signing} note={notes[open.id] || null}
-                    onPay={() => act(open, "pay")} onRefund={() => act(open, "refund")}
-                  />
-                ) : modal?.name === "operation" ? (
+                {/* "Your transfers": one transfer opens in the same compact status. */}
+                {open ? renderOperation(open, <button type="button" className="action secondary" onClick={closeModal}>Done</button>) : modal?.name === "operation" ? (
                   <p className="empty">This transfer is no longer listed.</p>
                 ) : null}
               </div>

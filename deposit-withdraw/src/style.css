@@ -145,13 +145,6 @@ button.pill:hover { background: var(--line); }
 .more .details { padding-top: var(--space-1); }
 
 /* Status. */
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); font-size: 13px; color: var(--text-muted); }
-.steps li { display: grid; gap: var(--space-2); }
-.steps li::before { content: ""; height: 3px; border-radius: var(--radius-pill); background: var(--control); }
-.steps li[data-state="done"] { color: var(--text-secondary); }
-.steps li[data-state="done"]::before { background: var(--success); }
-.steps li[data-state="current"] { color: var(--text); }
-.steps li[data-state="current"]::before { background: var(--blacklight); }
 .outcome[data-outcome="paid"] { color: var(--text); }
 .details { display: grid; gap: var(--space-2); font-size: 14px; }
 .details div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; }
@@ -228,9 +221,19 @@ button.pill:hover { background: var(--line); }
 .summary dt { color: var(--text-muted); }
 .summary dd { text-align: right; }
 
-/* One transfer. */
-.status-panel { display: grid; gap: var(--space-2); }
-.status-amount { font-size: 28px; line-height: 1.2; letter-spacing: -0.02em; }
+/* One transfer, in place: one word with its signal, one bar, one line. */
+.status-compact { display: grid; gap: var(--space-3); padding: var(--space-4); background: var(--block); border-radius: var(--radius-block); }
+.status-head { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 20px; font-weight: 500; }
+.status-head::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); }
+.status-head[data-tone="good"]::before { background: var(--success); }
+.status-head[data-tone="wait"]::before { background: var(--warning); }
+.status-head[data-tone="active"]::before { background: var(--blacklight); }
+.status-head[data-tone="bad"]::before { background: var(--danger); }
+.progress { height: 4px; border-radius: var(--radius-pill); background: var(--control); overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--blacklight); transform-origin: left; transform: scaleX(0); transition: transform var(--fast) var(--ease); }
+.progress[data-step="1"] span { transform: scaleX(0.34); }
+.progress[data-step="2"] span { transform: scaleX(0.67); }
+.progress[data-step="3"] span { transform: scaleX(1); background: var(--success); }
 .copy-action { display: flex; align-items: center; justify-content: center; }
 .tx-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
 .tx-links .icon { width: 13px; height: 13px; }

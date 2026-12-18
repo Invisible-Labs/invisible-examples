@@ -6,6 +6,9 @@ opens one compact modal, laid out like the deposit modal of an exchange (token a
 address with a copy button, one big button, a short warning), and each tab gets one switch: **Private**.
 The Deposit tab opens on the wallet address; turning Private on (off by default) fetches a one-time
 private address and shows it in its place, turning it off shows the wallet address again.
+The deposit (and a withdrawal) is then followed in place, in the same modal: payment received, one
+progress bar, delivered with its Solscan link, then **Done** or **New deposit**. "Your transfers"
+opens the same compact status.
 
 - **Off**: the usual flow. Deposit: the user sends SOL to their wallet address. Withdraw: one direct
   transfer to the address they give. Both are public.
