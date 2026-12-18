@@ -1,5 +1,5 @@
 // "Your transfers": every transfer this browser still stores, newest first.
-import { sol, statusBadge } from "./copy.ts";
+import { amountText, receivedLamports, statusBadge } from "./copy.ts";
 import type { Row } from "./TransferView.tsx";
 import { shortAddress } from "./ui.tsx";
 
@@ -13,7 +13,7 @@ export function TransferList({ rows, onOpen }: { rows: Row[]; onOpen: (transferI
           <li key={row.transfer.transferId}>
             <button type="button" data-transfer-id={row.transfer.transferId} onClick={() => onOpen(row.transfer.transferId)}>
               <span>
-                <strong>{sol(row.transfer.amountLamports)}</strong>
+                <strong>{amountText(row.transfer, receivedLamports(row.progress, row.result))}</strong>
                 <span className="help mono">to {shortAddress(row.transfer.destination)}</span>
               </span>
               <span className="badge" data-tone={badge.tone}>{badge.label}</span>

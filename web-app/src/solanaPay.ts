@@ -1,5 +1,6 @@
 // Solana Pay transfer request URI (spec: github.com/solana-foundation/pay, "Transfer Request").
-// Amount in SOL with at most 9 decimals, computed from lamports without floating point.
+// The deposit address only, with no `amount`: the user picks any amount in the accepted range in
+// their wallet. SOL amounts are converted from and to lamports without floating point.
 // No `reference` or `memo`: both would add a public on-chain marker to the deposit.
 const LAMPORTS_PER_SOL = 1_000_000_000n;
 const SOL_DECIMALS = 9;
@@ -19,6 +20,7 @@ export function solToLamports(text: string): number | null {
   return Number(BigInt(match[1]!) * LAMPORTS_PER_SOL + BigInt((match[2] ?? "").padEnd(SOL_DECIMALS, "0")));
 }
 
-export function solanaPayUri(recipient: string, amountLamports: number): string {
-  return `solana:${recipient}?amount=${lamportsToSolString(amountLamports)}&label=${encodeURIComponent(LABEL)}`;
+/** `solana:<recipient>?label=...`: no amount, the wallet asks the user for one. */
+export function solanaPayUri(recipient: string): string {
+  return `solana:${recipient}?label=${encodeURIComponent(LABEL)}`;
 }

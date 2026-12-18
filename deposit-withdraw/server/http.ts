@@ -2,7 +2,7 @@
 //
 //   GET    /api/config                     what the page needs before sign-in (Privy App ID, public)
 //   GET    /api/state                      wallet address, balance, operations
-//   POST   /api/deposits                   private deposit { amountSol, requestId } -> Recovery Code once
+//   POST   /api/deposits                   private deposit { requestId }, no amount -> Recovery Code once
 //   POST   /api/withdrawals                { amountSol, destination, private, requestId } -> a transaction to sign
 //   POST   /api/operations/:id/pay         build the payment of a private withdraw again, when none can still land
 //   POST   /api/operations/:id/signature   { signedTransaction }: what the user's wallet signed; checked, stored, sent
@@ -75,8 +75,9 @@ export function createHttpServer(accounts: Accounts, operations: Operations, web
 
     if (path === "/api/state" && method === "GET") return { status: HTTP.ok, body: await state(account) };
     if (path === "/api/deposits" && method === "POST") {
+      // No amount: the user sends any amount in the range, and what arrives is credited.
       const body = await readJson(request);
-      return { status: HTTP.created, body: await operations.createPrivateDeposit(account, { amountLamports: amount(body), requestId: requestId(body) }) };
+      return { status: HTTP.created, body: await operations.createPrivateDeposit(account, { requestId: requestId(body) }) };
     }
     if (path === "/api/withdrawals" && method === "POST") {
       const body = await readJson(request);

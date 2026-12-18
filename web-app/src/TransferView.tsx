@@ -1,10 +1,9 @@
 // One transfer, from deposit to outcome: Recovery Code (once), what to pay, where it stands, and
 // "Cancel and refund" while the last update says it is refundable.
 import type { TransferRecord, TransferResult } from "@invisible-labs/sdk/transfer";
-import { NOT_FOLLOWED_TEXT, outcomeText, PAYOUT_WINDOW_LABEL, progressText, sol, type Progress } from "./copy.ts";
+import { amountText, NOT_FOLLOWED_TEXT, outcomeText, PAYOUT_WINDOW_LABEL, progressText, receivedLamports, type Progress } from "./copy.ts";
 import { DepositRequest } from "./DepositRequest.tsx";
 import { RecoveryCode } from "./RecoveryCode.tsx";
-import { lamportsToSolString } from "./solanaPay.ts";
 import { Block, CopyButton, shortAddress } from "./ui.tsx";
 
 export type Row = {
@@ -37,12 +36,13 @@ function stepsDone(row: Row): number | null {
   return null;
 }
 
-type Props = { row: Row; walletConnected: boolean; onPay: () => void; onRefund: () => void; onCheckAgain: () => void };
+type Props = { row: Row; walletConnected: boolean; onPay: (amountLamports: number | null) => void; onRefund: () => void; onCheckAgain: () => void };
 
 export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAgain }: Props) {
   const { transfer, progress, result } = row;
   const done = stepsDone(row);
   const awaiting = !result && !row.notFollowed && progress.phase === "awaiting_deposit";
+  const received = receivedLamports(progress, result);
   return (
     <article className="stack" data-transfer-id={transfer.transferId}>
       {/* While the deposit is awaited, the request comes first and says everything. */}
@@ -57,14 +57,14 @@ export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAga
           </ol>
         )}
         {result ? (
-          <p className="outcome" data-outcome={result.outcome}>{outcomeText(result, transfer.amountLamports)}</p>
+          <p className="outcome" data-outcome={result.outcome}>{outcomeText(result, transfer)}</p>
         ) : row.notFollowed ? (
           <>
             <p className="phase">{NOT_FOLLOWED_TEXT}</p>
             <div className="row"><button type="button" className="pill" onClick={onCheckAgain}>Check again</button></div>
           </>
         ) : (
-          <p className="phase" role="status">{progressText(progress, transfer.amountLamports)}</p>
+          <p className="phase" role="status">{progressText(progress, transfer)}</p>
         )}
       </Block>}
 
@@ -73,12 +73,12 @@ export function TransferView({ row, walletConnected, onPay, onRefund, onCheckAga
       )}
       {row.payNote && awaiting && !row.paidWith && <p role="alert" className="error">{row.payNote}</p>}
       {row.recoveryCode && !result && (
-        <RecoveryCode transferId={transfer.transferId} code={row.recoveryCode} amount={lamportsToSolString(transfer.amountLamports)} destination={transfer.destination} />
+        <RecoveryCode transferId={transfer.transferId} code={row.recoveryCode} amount={amountText(transfer, received)} destination={transfer.destination} />
       )}
 
       {!awaiting && <Block>
         <dl className="details">
-          <div><dt>Amount</dt><dd>{sol(transfer.amountLamports)}</dd></div>
+          <div><dt>{received > 0 ? "Received" : "Amount"}</dt><dd>{amountText(transfer, received)}</dd></div>
           <div><dt>To</dt><dd className="mono" title={transfer.destination}>{shortAddress(transfer.destination)}</dd></div>
           <div><dt>Payout window</dt><dd>{PAYOUT_WINDOW_LABEL[transfer.payoutWindow]}</dd></div>
           <div><dt>Transfer ID</dt><dd><CopyButton text={transfer.transferId} label="Copy" /></dd></div>

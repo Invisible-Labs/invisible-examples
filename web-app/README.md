@@ -2,13 +2,16 @@
 
 **Live demo:** [invisible-examples-web-app.pages.dev](https://invisible-examples-web-app.pages.dev/) (Solana Mainnet, real SOL).
 
-> **Real funds.** The page runs on Solana **Mainnet**: deposits are real SOL (1.5 SOL minimum).
+> **Real funds.** The page runs on Solana **Mainnet**: deposits are real SOL (1.5 to 100 SOL).
+
+Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
 
 A React page built as one dark card: **Connect wallet** (one button, one small dialog listing every
-detected Solana wallet), enter amount, recipient and payout window, click **Send privately**, then
-**Pay with wallet** to send the exact deposit in one click. The page follows the transfer to its
-outcome and resumes it after a reload. While a transfer is refundable the page shows **Cancel and
-refund**; **Recover with a code** refunds a deposit even after the page lost its data.
+detected Solana wallet), enter recipient and payout window, click **Send privately**, then pick an
+amount between 1.5 and 100 SOL and **Pay with wallet** to send the deposit in one click. The page
+follows the transfer to its outcome and resumes it after a reload. While a transfer is refundable
+the page shows **Cancel and refund**; **Recover with a code** refunds a deposit even after the page
+lost its data.
 
 ```sh
 npm install
@@ -51,6 +54,12 @@ browser user ID below needs a secure context.
   ([`src/SendForm.tsx`](src/SendForm.tsx)), one transfer
   ([`src/TransferView.tsx`](src/TransferView.tsx)), **Your transfers**
   ([`src/TransferList.tsx`](src/TransferList.tsx)) and **Recover with a code**.
+- The request carries no amount. The user sends **one** transfer between `minDepositLamports` and
+  `maxDepositLamports` (1.5 to 100 SOL, inclusive) before the deadline: the first transfer in this
+  range sets the amount. Another amount, a second transfer or a late one is not credited. Until a
+  deposit is credited the page shows the range; then it shows the amount received
+  (`receivedLamports` of the last update, or of the `paid` result) and, once paid, the amount paid
+  out to the recipient.
 - [`src/copy.ts`](src/copy.ts): every sentence shown for a phase, an outcome or a creation error. A
   phase, an outcome or an error is never rendered raw.
 - [`src/userId.ts`](src/userId.ts): the `userId` passed to every `createTransfer`, with
@@ -74,19 +83,20 @@ browser user ID below needs a secure context.
   after a reload with `connect({ silent: true })`, which must not open a prompt.
   [`src/WalletDialog.tsx`](src/WalletDialog.tsx) is the button and its native `<dialog>`: wallet
   list, or the account with **Change wallet** and **Disconnect**, or install links when no wallet
-  is detected. The deposit is a plain System Program transfer of exactly `amountLamports`, built
-  with `@solana/kit`.
+  is detected. The deposit is a plain System Program transfer, built with `@solana/kit`, of the
+  amount the user types under the QR code, checked against the range of the request. This amount
+  only builds the wallet payment: it is never sent to `createTransfer`.
 - **Send privately** needs a connected wallet: a transfer is created only when the payer is ready,
   because each open transfer holds a shared slot. The QR code remains for paying from a phone.
 - Paying: the button ignores a double click and rechecks the deposit window. If the wallet fails
   without a clear refusal, the page hides the button and the QR code instead of inviting a second
   payment (a second payment is not credited). This guard lives in memory only: for production, also
   keep a payment mark across reloads and check the signature on chain.
-- [`src/DepositRequest.tsx`](src/DepositRequest.tsx) shows a QR code for mobile wallets: a
-  [Solana Pay](https://github.com/solana-foundation/pay) transfer request
-  `solana:<depositAddress>?amount=<exact SOL>&label=Private%20transfer`, generated with `uqr`. The
-  amount comes from `amountLamports` without floating point ([`src/solanaPay.ts`](src/solanaPay.ts)).
-  No `reference` or `memo`: both would put a public marker on the deposit transaction.
+- [`src/DepositRequest.tsx`](src/DepositRequest.tsx) shows the range, the deadline, the address and
+  a QR code for mobile wallets: a [Solana Pay](https://github.com/solana-foundation/pay) transfer
+  request `solana:<depositAddress>?label=Private%20transfer`, generated with `uqr`
+  ([`src/solanaPay.ts`](src/solanaPay.ts)). No `amount`: the user enters it in the wallet. No
+  `reference` or `memo`: both would put a public marker on the deposit transaction.
 - The QR code and the pay button disappear when `depositWindowRemainingMs` reaches 0 (the SDK keeps a
   5 minute margin before the deadline); the page then asks to create a new transfer.
 - [`src/RecoveryCode.tsx`](src/RecoveryCode.tsx) shows the Recovery Code right after

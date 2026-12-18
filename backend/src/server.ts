@@ -1,6 +1,6 @@
 // HTTP backend that opens private SOL transfers with the Invisible SDK for your own app.
 //
-//   POST /transfers               open a transfer, returns the deposit request and the Recovery Code once
+//   POST /transfers               open a transfer (no amount), returns the deposit request and the Recovery Code once
 //   GET  /transfers               the caller's transfers
 //   GET  /transfers/:id           status and last event of one transfer
 //   POST /transfers/:id/refund    refund before the payout is locked (optional { recoveryCode })
@@ -21,8 +21,6 @@ import {
   close,
   createTransfer,
   listTransfers,
-  MAX_ENTRY_AMOUNT_LAMPORTS,
-  MIN_ENTRY_AMOUNT_LAMPORTS,
   refundTransfer,
   waitForTransfer,
   type PayoutWindow,
@@ -150,14 +148,6 @@ class HttpError extends Error {
   }
 }
 
-/** "1.5" -> 1_500_000_000, without floating point. Returns null for anything else. */
-function solToLamports(text: unknown): number | null {
-  const match = typeof text === "string" ? /^(\d+)(?:\.(\d{1,9}))?$/.exec(text) : null;
-  if (!match) return null;
-  const fraction = (match[2] ?? "").padEnd(SOL_DECIMALS, "0");
-  return Number(BigInt(match[1]!) * LAMPORTS_PER_SOL + BigInt(fraction));
-}
-
 function formatSol(lamports: number): string {
   const whole = BigInt(lamports) / LAMPORTS_PER_SOL;
   const fraction = (BigInt(lamports) % LAMPORTS_PER_SOL).toString().padStart(SOL_DECIMALS, "0");
@@ -198,12 +188,45 @@ async function ownRecord(owner: string, transferId: string): Promise<TransferRec
   return record;
 }
 
-function view({ transfer, last, result }: TransferRecord) {
+/** The accepted deposit range of a request (inclusive), in SOL and lamports. */
+function depositRange({ minDepositLamports, maxDepositLamports }: TransferRecord["transfer"]) {
+  return {
+    minDepositSol: formatSol(minDepositLamports),
+    maxDepositSol: formatSol(maxDepositLamports),
+    minDepositLamports,
+    maxDepositLamports,
+  };
+}
+
+/** SOL amounts of a paid outcome: the credited deposit, what the destination received, the fee. */
+function paidAmounts(result: TransferResult) {
+  if (result.outcome !== "paid") return {};
+  return {
+    receivedSol: formatSol(result.receivedLamports),
+    paidSol: formatSol(result.paidLamports),
+    feeSol: formatSol(result.feeLamports),
+  };
+}
+
+/** The credited deposit in lamports, or null while no deposit is credited. */
+function receivedLamports({ last, result }: TransferRecord): number | null {
+  const lamports = result?.outcome === "paid" ? result.receivedLamports : (last?.receivedLamports ?? 0);
+  return lamports > 0 ? lamports : null;
+}
+
+function view(record: TransferRecord) {
+  const { transfer, last, result } = record;
+  const received = receivedLamports(record);
+  const paid = result?.outcome === "paid" ? result : null;
   return {
     transferId: transfer.transferId,
     state: result?.outcome ?? last?.phase ?? "awaiting_deposit",
-    amountSol: formatSol(transfer.amountLamports),
-    amountLamports: transfer.amountLamports,
+    ...depositRange(transfer),
+    // The amount the user actually sent and that was credited: credit this one, never a guess.
+    receivedSol: received === null ? null : formatSol(received),
+    receivedLamports: received,
+    paidSol: paid ? formatSol(paid.paidLamports) : null,
+    feeSol: paid ? formatSol(paid.feeLamports) : null,
     destination: transfer.destination,
     payoutWindow: transfer.payoutWindow,
     depositAddress: transfer.depositAddress,
@@ -224,21 +247,18 @@ function sdkError(error: unknown): HttpError {
 }
 
 async function handleCreate(owner: string, body: Record<string, unknown>) {
-  const amountLamports = solToLamports(body.amountSol);
+  // A request carries no amount: the user's first deposit inside the range sets it. An `amountSol`
+  // from an older client is ignored.
   const payoutWindow = PAYOUT_WINDOWS.find((window) => window === (body.payoutWindow ?? "instant"));
   const { destination, userId } = body;
-  if (amountLamports === null || typeof destination !== "string" || !payoutWindow) {
-    throw new HttpError(HTTP.badRequest, `expected { amountSol: "1.5", destination, userId, payoutWindow?: ${PAYOUT_WINDOWS.join("|")} }`);
-  }
-  if (amountLamports < MIN_ENTRY_AMOUNT_LAMPORTS || amountLamports > MAX_ENTRY_AMOUNT_LAMPORTS) {
-    throw new HttpError(HTTP.badRequest, `amountSol must be ${formatSol(MIN_ENTRY_AMOUNT_LAMPORTS)} to ${formatSol(MAX_ENTRY_AMOUNT_LAMPORTS)}`);
+  if (typeof destination !== "string" || !payoutWindow) {
+    throw new HttpError(HTTP.badRequest, `expected { destination, userId, payoutWindow?: ${PAYOUT_WINDOWS.join("|")} }`);
   }
   // Required: without it the same-user protection would be silently off for this transfer.
   if (typeof userId !== "string" || userId === "" || userId.trim() !== userId) {
     throw new HttpError(HTTP.badRequest, "userId is required: the stable id of the paying user in your app, exactly as stored (non-empty, no surrounding whitespace)");
   }
   const transfer = await createTransfer(client, {
-    amountLamports,
     destination,
     payoutWindow,
     userId: `${owner}:${userId}`, // one id space per API key
@@ -250,8 +270,7 @@ async function handleCreate(owner: string, body: Record<string, unknown>) {
   return {
     transferId: transfer.transferId,
     depositAddress: transfer.depositAddress,
-    amountSol: formatSol(transfer.amountLamports),
-    amountLamports: transfer.amountLamports,
+    ...depositRange(transfer),
     depositExpiresAt: new Date(transfer.depositExpiresAtMs).toISOString(),
     payoutWindow: transfer.payoutWindow,
     // Returned once, never again and never logged: give it to your user.
@@ -333,7 +352,7 @@ const server = createServer((request, response) => {
 /** Optional: POST the outcome to WEBHOOK_URL, signed with HMAC-SHA256 of the body. Best effort. */
 async function notify(owner: string, result: TransferResult): Promise<void> {
   if (!webhookUrl) return;
-  const body = JSON.stringify({ owner, ...result });
+  const body = JSON.stringify({ owner, ...result, ...paidAmounts(result) });
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (webhookSecret) {
     headers[WEBHOOK_SIGNATURE_HEADER] = `sha256=${createHmac("sha256", webhookSecret).update(body).digest("hex")}`;

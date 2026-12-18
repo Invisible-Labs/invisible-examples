@@ -1,7 +1,7 @@
 // The one transaction the user's wallet is ever asked to sign: a direct System Program transfer of
-// an exact amount. The server builds it; the user's embedded wallet signs it in the browser, in
-// the wallet provider's confirmation screen; the server accepts the result only if it is that very
-// message, signed by that very wallet.
+// the amount the user chose. The server builds it; the user's embedded wallet signs it in the
+// browser, in the wallet provider's confirmation screen; the server accepts the result only if it is
+// that very message, signed by that very wallet.
 //
 // The wallet must be key-based (its address is a plain ed25519 public key). A smart wallet,
 // multisig or PDA pays through a program: Invisible does not detect that payment.

@@ -1,7 +1,7 @@
 // `npm run start:fake`: the real server and page, with the scripted world of fakes.ts instead of
 // Mainnet and the fake Privy of fakePrivy.ts instead of a Privy app. No network, no SOL, no
 // account anywhere. New wallets hold 5 fake SOL, an imaginary outside wallet pays each private
-// deposit after 20 seconds, and transfers finish by themselves.
+// deposit after 20 seconds (2.5 SOL, an amount in the range), and transfers finish by themselves.
 //
 // FAKE_CONTROL=1 (tests that drive a browser) turns that automation off and opens POST /control
 // on the fake world's port, to script each step.
