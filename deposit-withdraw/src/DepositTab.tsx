@@ -49,18 +49,17 @@ export function DepositTab({ state, busy, error, waiting, onCreate, renderOperat
   // The session object is new on each render: the latest demoDeposit, without re-running the effect.
   const demoDepositRef = useRef(demoDeposit);
   demoDepositRef.current = demoDeposit;
-  const demoOn = Boolean(demoDeposit) && visible && !isPrivate && demoReceived === null;
-  // The wallet address is on screen: the demo pays it once, then waits for the balance to move.
+  const demoOn = Boolean(demoDeposit) && visible && !isPrivate && demoReceived === null && balance !== null;
+  // The wallet address is on screen: the demo pays it once, then waits for the balance to move. A
+  // payment still on its way (tab switched, modal closed) is not paid twice: it is shown when it lands.
   useEffect(() => {
-    if (!demoOn || balanceRef.current === null) return;
+    if (!demoOn || demoBase !== null || balanceRef.current === null) return;
     setDemoBase(balanceRef.current);
     demoDepositRef.current?.();
-  }, [demoOn]);
+  }, [demoOn, demoBase]);
   // The modal closed: the next visit starts on the wallet address again.
   useEffect(() => {
-    if (visible) return;
-    setDemoBase(null);
-    setDemoReceived(null);
+    if (!visible) setDemoReceived(null);
   }, [visible]);
   useEffect(() => {
     if (demoBase === null || balance === null || balance <= demoBase) return;
@@ -86,13 +85,11 @@ export function DepositTab({ state, busy, error, waiting, onCreate, renderOperat
   function done() {
     setPrivate(false);
     setShownId(null);
-    setDemoBase(null);
     setDemoReceived(null);
     onDone();
   }
   function onToggle(on: boolean) {
     setPrivate(on);
-    setDemoBase(null);
     setDemoReceived(null);
     if (!on) return;
     if (waiting) setShownId(waiting.id);
