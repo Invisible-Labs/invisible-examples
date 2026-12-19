@@ -89,7 +89,6 @@ button:disabled { cursor: default; }
 .stack { display: grid; gap: var(--space-2); }
 .block { background: var(--block); border-radius: var(--radius-block); padding: var(--space-4); display: grid; gap: var(--space-3); min-width: 0; }
 .block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: var(--text-secondary); }
-.field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* Fields. */
@@ -133,7 +132,6 @@ button.pill:hover { background: var(--line); }
 .qr-placeholder { display: grid; place-items: center; align-content: center; gap: var(--space-3); min-height: var(--qr-size); color: var(--text-muted); font-size: 14px; }
 .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--control); border-top-color: var(--blacklight); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.private-tag { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--blacklight); font-weight: 500; font-size: 14px; }
 .more { color: var(--text-muted); font-size: 13px; }
 .more summary { cursor: pointer; width: fit-content; border-radius: var(--space-1); }
 .more summary:hover { color: var(--text-secondary); }
@@ -181,8 +179,6 @@ button.pill:hover { background: var(--line); }
 .home-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-4); }
 .confirm { color: var(--text); font-size: 14px; }
 .notice { color: var(--warning); font-size: 14px; padding: 0 var(--space-2); }
-.lead { color: var(--text-secondary); }
-.lead .help { display: block; }
 
 /* The modal: a dim layer, a centred dialog, a title with a close button, tabs underlined. */
 .modal-backdrop { position: fixed; inset: 0; z-index: 5; background: var(--backdrop); }

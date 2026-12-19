@@ -45,8 +45,9 @@ Open http://localhost:5180. With `npm start`, press **Sign in**. With `npm run s
 itself with a new fake wallet (kept across reloads; **Sign out** gives a new one), and plays a demo
 with no click: a few seconds after a deposit address is shown (the wallet's, or a private one), an
 imaginary outside wallet pays it 2.5 SOL and the modal goes on to "Delivered" by itself (~5 s for the
-wallet address, ~15 s for a private deposit). A withdrawal plays to the end after **Confirm**: the
-fake wallet approves by itself. `FAKE_CONTROL=1` turns the demo off, for scripted tests.
+wallet address, ~20 s for a private deposit, ~10 s of it waiting for a match). A withdrawal plays to
+the end after **Confirm**: the fake wallet signs at once, with no confirmation screen.
+`FAKE_CONTROL=1` turns the demo off, for scripted tests.
 
 `npm start` runs the API server (port 8787, this machine only) and the page (port 5180, Vite, which
 forwards `/api` to the server). `npm run server` and `npm run web` start them separately. Without
@@ -187,8 +188,9 @@ click or a repeated request returns the same operation.
 | **No priority fee.** A payment can fail to land when the network is busy; it is then offered again. | `server/walletPayment.ts` | Your fee policy |
 | **The wallet address is read once**, at the user's first request. | `server/accounts.ts` | Your own rule if users can change wallets |
 
-`npm run start:fake` replaces Privy with `test/fakePrivy.ts` (the page signs in by itself with a generated name, a fake wallet
-signs after an "Approve" box, which approves by itself in the demo) and always listens on this machine only.
+`npm run start:fake` replaces Privy with `test/fakePrivy.ts` (the page signs in by itself with a
+generated name; a fake wallet signs at once in the demo, after an "Approve" box under
+`FAKE_CONTROL=1`) and always listens on this machine only.
 
 Embedded wallets that pay through a program (smart wallets, multisigs) cannot use the withdraw
 toggle: Invisible only detects a direct transfer from the paying wallet. The deposit toggle still

@@ -28,10 +28,13 @@ export const FAKE_COST_LAMPORTS = 10_000_000;
 export const AUTO_DEPOSIT_LAMPORTS = 2_500_000_000;
 /** Fake mode for people: the outside wallet pays a few seconds after the address is shown. */
 const AUTO_PAY_AFTER_MS = 3_500;
-/** Fake mode for people: after the payment, the payout is locked, half sent, then all sent. */
-const AUTO_LOCK_AFTER_MS = 3_000;
-const AUTO_HALF_PAID_AFTER_MS = 6_000;
-const AUTO_PAID_AFTER_MS = 9_000;
+/**
+ * Fake mode for people: after the payment, ~10 s waiting for a match (the longest step), then the
+ * payout is locked, half sent, then all sent.
+ */
+const AUTO_LOCK_AFTER_MS = 10_000;
+const AUTO_HALF_PAID_AFTER_MS = 12_000;
+const AUTO_PAID_AFTER_MS = 14_000;
 const AUTO_PAYOUT_WINDOW_MS = 10_000;
 const AUTO_REFUND_AFTER_MS = 4_000;
 
