@@ -126,7 +126,9 @@ export function App({ session, environment }: { session: WalletSession; environm
     [show, refused],
   );
 
-  const moving = state?.operations.some(isActive) ?? false;
+  /** Fake mode demo: the deposit screen waits for a payment on the wallet address. */
+  const [demoWaiting, setDemoWaiting] = useState(false);
+  const moving = (state?.operations.some(isActive) ?? false) || demoWaiting;
   const loaded = Boolean(state);
   useEffect(() => {
     setAccessTokenSource(() => sessionRef.current.getAccessToken());
@@ -335,6 +337,7 @@ export function App({ session, environment }: { session: WalletSession; environm
                     state={state} busy={busy} error={tab === "deposit" ? error : null}
                     waiting={state.operations.find((operation) => operation.depositRequest !== null)}
                     onCreate={deposit} renderOperation={renderOperation} onDone={closeModal}
+                    visible={modal?.name === "tabs" && tab === "deposit"} demoDeposit={session.demoDeposit} onDemoWait={setDemoWaiting}
                   />
                 </div>
                 <div hidden={modal?.name !== "tabs" || tab !== "withdraw"}>

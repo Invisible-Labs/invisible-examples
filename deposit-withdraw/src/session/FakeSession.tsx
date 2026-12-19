@@ -1,7 +1,9 @@
 // FAKE sign-in and FAKE wallet, used only by `npm run start:fake` (the server then answers
 // `environment: "fake"`). It plays Privy's part with the fake Privy of test/fakePrivy.ts: the page
 // signs in by itself with a generated name (one fake wallet per browser, kept across reloads), and
-// an "Approve" box stands in for Privy's confirmation screen. "Sign out" gives a new fake wallet. The page and
+// an "Approve" box stands in for Privy's confirmation screen. In the demo (`npm run start:fake`)
+// that box approves by itself after a moment, and deposits get paid by themselves, so a deposit
+// or a withdrawal plays to the end with no click. "Sign out" gives a new fake wallet. The page and
 // the server around it run exactly as with Privy. Nothing here is safe for real SOL.
 import { useEffect, useRef, useState } from "react";
 import type { SessionProps, WalletSession } from "./types.ts";
@@ -11,6 +13,10 @@ const STORAGE_KEY = "fake-privy-session";
 const NAME_PREFIX = "demo-";
 const NAME_RANDOM_BYTES = 6;
 const newName = () => NAME_PREFIX + Array.from(crypto.getRandomValues(new Uint8Array(NAME_RANDOM_BYTES)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** The demo: how long the fake confirmation stays on screen before it approves by itself. */
+const DEMO_APPROVE_AFTER_MS = 1_500;
+const DEMO_APPROVING_TEXT = "Demo: approving by itself...";
 
 type Signed = { accessToken: string };
 type Approval = { resolve: (approved: boolean) => void };
@@ -37,6 +43,17 @@ export default function FakeSession({ children }: SessionProps) {
   const current = useRef(signed);
   current.current = signed;
   const signingIn = useRef(false);
+  /** The fake server plays the demo by itself (off for scripted tests). */
+  const [demo, setDemo] = useState(false);
+  useEffect(() => {
+    post<{ auto: boolean }>("/fake-privy/demo", {}).then(({ auto }) => setDemo(auto), () => setDemo(false));
+  }, []);
+  // The demo approves by itself, after the box was on screen for a moment.
+  useEffect(() => {
+    if (!demo || !approval) return;
+    const timer = setTimeout(() => answer(true), DEMO_APPROVE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [demo, approval]);
 
   async function signIn() {
     if (signingIn.current) return;
@@ -79,6 +96,9 @@ export default function FakeSession({ children }: SessionProps) {
       });
       return Uint8Array.from(atob(signedTransaction), (character) => character.charCodeAt(0));
     },
+    ...(demo && {
+      demoDeposit: () => void post("/fake-privy/demo-deposit", { accessToken: current.current?.accessToken }).catch(() => undefined),
+    }),
   };
 
   return (
@@ -89,6 +109,7 @@ export default function FakeSession({ children }: SessionProps) {
           <div className="card stack fake-privy" role="dialog" aria-modal="true" aria-labelledby="fake-approve-title">
             <h2 id="fake-approve-title">Fake wallet</h2>
             <p className="help">In real mode this is Privy's confirmation screen: the user checks the payment, then the embedded wallet signs it. This page never sees the key.</p>
+            {demo && <p className="help demo-approving" role="status">{DEMO_APPROVING_TEXT}</p>}
             <button type="button" className="action approve" autoFocus onClick={() => answer(true)}>Approve</button>
             <button type="button" className="action secondary reject" onClick={() => answer(false)}>Reject</button>
           </div>

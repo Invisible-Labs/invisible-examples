@@ -11,7 +11,7 @@ import { RecoveryCode } from "./RecoveryCode.tsx";
 import { CopyButton, ExplorerLink, shortAddress } from "./ui.tsx";
 
 /** Payment, matching, delivery: the happy path of a private transfer, drawn as one bar. */
-const STEPS_TOTAL = 3;
+export const STEPS_TOTAL = 3;
 
 /** How many steps are done: the happy path of a private transfer only. Anything else shows a sentence. */
 function stepsDone(operation: OperationView): number | null {

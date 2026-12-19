@@ -1,7 +1,8 @@
 // `npm run start:fake`: the real server and page, with the scripted world of fakes.ts instead of
 // Mainnet and the fake Privy of fakePrivy.ts instead of a Privy app. No network, no SOL, no
-// account anywhere. New wallets hold 5 fake SOL, an imaginary outside wallet pays each private
-// deposit after 20 seconds (2.5 SOL, an amount in the range), and transfers finish by themselves.
+// account anywhere. It plays a demo by itself: new wallets hold 5 fake SOL; a few seconds after a
+// deposit address is shown (the wallet's or a private one), an imaginary outside wallet pays it
+// 2.5 SOL; the fake wallet approves its own payments; transfers finish by themselves in ~10 s.
 //
 // FAKE_CONTROL=1 (tests that drive a browser) turns that automation off and opens POST /control
 // on the fake world's port, to script each step.
@@ -22,7 +23,15 @@ mkdirSync(dataDir, { recursive: true });
 const world = new FakeWorld(join(dataDir, "fake-world.json"));
 const privy = new FakePrivy();
 world.auto = process.env.FAKE_CONTROL !== "1";
-const worldUrl = await world.listen(FAKE_WORLD_PORT, { ...privy.routes, ...(!world.auto && { "/control": control }) });
+/** The page's side of the demo: is it on, and "the user pays their wallet from outside" (fake mode only). */
+const demo = {
+  "/fake-privy/demo": () => ({ auto: world.auto }),
+  "/fake-privy/demo-deposit": async ({ accessToken }: Record<string, unknown>) => {
+    world.autoPayWallet(await privy.walletAddress(String(accessToken)));
+    return {};
+  },
+};
+const worldUrl = await world.listen(FAKE_WORLD_PORT, { ...privy.routes, ...demo, ...(!world.auto && { "/control": control }) });
 const config = loadConfig({ ...process.env, DEMO_MODE: "true", DATA_DIR: dataDir, HOST: LOOPBACK_HOST });
 const app = await startApp({
   config, transfers: world.transfers, rpc: solanaRpc(worldUrl), privy: privy.gateway, publicConfig: { environment: "fake", privyAppId: null },

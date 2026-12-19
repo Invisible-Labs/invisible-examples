@@ -22,6 +22,11 @@ export type WalletSession = {
    * The key never reaches this page: only the signed transaction comes back.
    */
   signTransaction: (walletAddress: string, transaction: Uint8Array) => Promise<Uint8Array>;
+  /**
+   * Fake mode demo only (absent with Privy): an imaginary outside wallet pays the user's wallet a
+   * few seconds from now, as if the user had sent SOL to the address on screen.
+   */
+  demoDeposit?: () => void;
 };
 
 export type SessionProps = { children: (session: WalletSession) => ReactNode };
