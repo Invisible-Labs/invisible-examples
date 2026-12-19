@@ -1,5 +1,5 @@
-// Small shared pieces: icons, a copy button, a block of the card, the Private switch, a QR code
-// with the Invisible eye, an address field, the token and network row, and the modal.
+// Small shared pieces: icons, a copy button, a block of the card, the Private switch, a plain QR
+// code, an address field, the token and network row, and the modal.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { renderSVG } from "uqr";
 import eyeLogo from "./assets/invisible-eye.svg";
@@ -7,8 +7,6 @@ import eyeLogo from "./assets/invisible-eye.svg";
 const COPIED_LABEL_MS = 2_000;
 const SHORT_ADDRESS_EDGE = 4;
 const QR_SIZE_PX = 232;
-/** High error correction: the QR code stays readable under the logo in its centre. */
-const QR_ERROR_CORRECTION = "H";
 const TOKEN = "SOL";
 const NETWORK = "Solana";
 /** Solscan, Mainnet: where a transaction signature is shown to the user. */
@@ -75,17 +73,15 @@ export function EyeMark() {
 }
 
 /**
- * The Private option: one row with the eye, a short label, one sentence and a switch. A native
- * checkbox drawn as a switch, so keyboard and screen readers just work.
+ * The Private option on one line: the eye, the word "Private" and a switch. The one-sentence
+ * explanation is a native tooltip (title). A native checkbox drawn as a switch, so keyboard and
+ * screen readers just work.
  */
 export function PrivateSwitch({ id, help, checked, onChange }: { id: string; help: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
-    <div className="private-row" data-on={checked}>
+    <div className="private-row" data-on={checked} title={help}>
       <EyeMark />
-      <label htmlFor={id} className="private-text">
-        <span className="private-label">Private</span>
-        <span className="help">{help}</span>
-      </label>
+      <label htmlFor={id} className="private-label">Private</label>
       <input id={id} type="checkbox" role="switch" className="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} />
     </div>
   );
@@ -117,12 +113,9 @@ export function Warning({ children }: { children: ReactNode }) {
 }
 
 export function QrCode({ uri, label }: { uri: string; label: string }) {
-  const image = `data:image/svg+xml;utf8,${encodeURIComponent(renderSVG(uri, { border: 2, ecc: QR_ERROR_CORRECTION }))}`;
+  const image = `data:image/svg+xml;utf8,${encodeURIComponent(renderSVG(uri, { border: 2 }))}`;
   return (
-    <div className="qr-frame">
-      <img className="qr" src={image} alt={label} data-uri={uri} width={QR_SIZE_PX} height={QR_SIZE_PX} />
-      <span className="qr-logo" aria-hidden="true"><img src={eyeLogo} alt="" /></span>
-    </div>
+    <img className="qr" src={image} alt={label} data-uri={uri} width={QR_SIZE_PX} height={QR_SIZE_PX} />
   );
 }
 

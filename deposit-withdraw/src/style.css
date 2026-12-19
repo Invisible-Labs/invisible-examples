@@ -33,7 +33,6 @@
   --card-width: 480px;
   --modal-width: 440px;
   --modal-gutter: 16px;
-  --qr-logo-size: 52px;
   --qr-size: 232px;
   --eye-size: 22px;
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
@@ -123,10 +122,7 @@ button.pill:hover { background: var(--line); }
 .action.secondary:hover:not(:disabled) { background: var(--control); }
 
 /* Deposit: QR code with the eye in its centre, address field, warning. */
-.qr-frame { position: relative; justify-self: center; display: grid; place-items: center; }
-.qr { background: var(--qr-paper); border-radius: var(--radius-block); image-rendering: pixelated; max-width: 100%; height: auto; }
-.qr-logo { position: absolute; display: grid; place-items: center; width: var(--qr-logo-size); height: var(--qr-logo-size); border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 4px var(--qr-paper); }
-.qr-logo img { width: 70%; }
+.qr { justify-self: center; background: var(--qr-paper); border-radius: var(--radius-block); image-rendering: pixelated; max-width: 100%; height: auto; }
 .address-field { display: flex; align-items: center; gap: var(--space-2); background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); }
 .address-field .address { flex: 1; font-size: 13px; line-height: 1.45; }
 .warning { display: flex; gap: var(--space-2); color: var(--danger); font-size: 13px; }
@@ -169,8 +165,7 @@ button.pill:hover { background: var(--line); }
 /* The Private row: the eye, a label, one sentence, a checkbox drawn as a switch. */
 .private-row { display: flex; align-items: center; gap: var(--space-3); background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-block); padding: var(--space-3) var(--space-4); transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
 .private-row[data-on="true"] { background: var(--ultraviolet-dim); border-color: var(--ultraviolet); }
-.private-text { flex: 1; display: grid; cursor: pointer; }
-.private-label { font-weight: 500; }
+.private-label { flex: 1; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .eye-mark { width: var(--eye-size); height: auto; flex: none; }
 .switch { appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: var(--radius-pill); background: var(--control); box-shadow: inset 0 0 0 1px var(--line-field); cursor: pointer; transition: background var(--fast) var(--ease); }
 .switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-muted); transition: transform var(--fast) var(--ease), background var(--fast) var(--ease); }

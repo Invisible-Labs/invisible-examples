@@ -6,9 +6,9 @@
 // together: a user who pays the wallet address directly gets a normal, public deposit.
 import { useState, type ReactNode } from "react";
 import type { AppState, OperationView } from "../shared/api.ts";
-import { isFinished, NETWORK_WARNING_TEXT, PRIVATE_DEPOSIT_HELP, PUBLIC_DEPOSIT_HELP, PUBLIC_DEPOSIT_RULE_TEXT } from "./copy.ts";
+import { isFinished, PRIVATE_DEPOSIT_HELP, PUBLIC_DEPOSIT_HELP, PUBLIC_DEPOSIT_RULE_TEXT } from "./copy.ts";
 import { solanaPayUri } from "./money.ts";
-import { AddressField, AssetRow, CopyButton, PrivateSwitch, QrCode, Warning } from "./ui.tsx";
+import { AddressField, AssetRow, CopyButton, PrivateSwitch, QrCode } from "./ui.tsx";
 
 const LOADING_TEXT = "Getting a private address...";
 
@@ -64,7 +64,6 @@ export function DepositTab({ state, busy, error, waiting, onCreate, renderOperat
             <AddressField address={wallet} className="wallet-address" />
           </div>
           <p className="help">{PUBLIC_DEPOSIT_RULE_TEXT}</p>
-          <Warning>{NETWORK_WARNING_TEXT}</Warning>
           <CopyButton text={wallet} label="Copy address" big />
         </>
       ) : busy ? (

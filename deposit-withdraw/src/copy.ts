@@ -20,8 +20,7 @@ export const PRIVATE_DEPOSIT_HELP = "No public link between the wallet you pay f
 export const PUBLIC_DEPOSIT_HELP = "Off: anyone can see which wallet funded your wallet here.";
 export const PRIVATE_WITHDRAW_HELP = "No public link between your wallet here and the address you send to.";
 export const PUBLIC_WITHDRAW_HELP = "Off: anyone can see that your wallet here paid this address.";
-/** The two short lines under a deposit address. */
-export const NETWORK_WARNING_TEXT = "Send only SOL on the Solana network. Anything else may be lost.";
+/** The line under the public deposit address. */
 export const PUBLIC_DEPOSIT_RULE_TEXT = "Send SOL from any wallet or exchange. Any amount.";
 export const WITHDRAW_WARNING_TEXT = "Check the address. Withdrawals cannot be reversed.";
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
