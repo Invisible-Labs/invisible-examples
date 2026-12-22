@@ -60,6 +60,16 @@ Copy `STORAGE_KEY` and `USER_ID_SECRET` from `$SECRETS` to your password manager
 `rm "$SECRETS"`: Cloudflare never shows a secret again, and a new `STORAGE_KEY` makes the stored
 transfers unreadable. Later, change one secret with `npx wrangler secret put <NAME>`.
 
+### Deploy from GitHub Actions
+
+`.github/workflows/deploy-telegram-worker.yml` redeploys the worker on every push to `main` that
+touches this folder, or by hand from the Actions tab. It only uploads the code: the bot secrets
+stay in Cloudflare. Add two repository secrets once, in the `production` environment:
+
+- `CLOUDFLARE_API_TOKEN`: an API token of the account that hosts the worker, with the
+  "Edit Cloudflare Workers" template.
+- `CLOUDFLARE_ACCOUNT_ID`: that account's id.
+
 Then point Telegram at the Worker (same secret as `TELEGRAM_WEBHOOK_SECRET`):
 
 ```sh
