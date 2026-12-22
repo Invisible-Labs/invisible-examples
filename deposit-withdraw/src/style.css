@@ -19,6 +19,7 @@
   --line-field: #5c5d60;
   --qr-paper: #fff;
   --backdrop: rgb(10 10 13 / 0.7);
+  --shadow-modal: 0 24px 64px rgb(0 0 0 / 0.5);
 
   --radius-card: 24px;
   --radius-block: 16px;
@@ -30,6 +31,10 @@
   --space-4: 16px;
   --space-6: 24px;
   --card-width: 480px;
+  --modal-width: 440px;
+  --modal-gutter: 16px;
+  --qr-size: 232px;
+  --eye-size: 22px;
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -84,17 +89,15 @@ button:disabled { cursor: default; }
 .stack { display: grid; gap: var(--space-2); }
 .block { background: var(--block); border-radius: var(--radius-block); padding: var(--space-4); display: grid; gap: var(--space-3); min-width: 0; }
 .block-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: var(--text-secondary); }
-.field-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
 .row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 /* Fields. */
-.amount-input, .text-input { flex: 1; min-width: 0; background: none; border: 0; padding: 0; border-radius: var(--space-1); }
-.amount-input, .amount { font-size: 40px; line-height: 1.1; font-weight: 400; letter-spacing: -0.03em; }
-.amount small { font-size: 17px; color: var(--text-muted); letter-spacing: 0; }
-.text-input { font-size: 15px; padding: var(--space-2) 0; }
+.text-input { flex: 1; min-width: 0; background: none; border: 0; padding: var(--space-2) 0; border-radius: var(--space-1); font-size: 15px; }
+.text-input:focus-visible { outline: none; }
 .text-input::placeholder { color: var(--text-muted); font-family: var(--font-sans); }
 .address, .recovery-code { word-break: break-all; user-select: all; color: var(--text); }
-.recovery-code { background: var(--card); border-radius: var(--radius-control); padding: var(--space-3); }
+.recovery-code { background: var(--card); border-radius: var(--radius-control); padding: var(--space-3); font-size: 13px; }
+.address-check { color: var(--text-muted); font-size: 12px; }
 
 /* Small rounded buttons and labels. */
 .pill { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; background: var(--control); border-radius: var(--radius-pill); padding: var(--space-2) var(--space-3); font-weight: 500; white-space: nowrap; transition: background var(--fast) var(--ease); }
@@ -109,14 +112,6 @@ button.pill:hover { background: var(--line); }
 .badge[data-tone="active"]::before { background: var(--blacklight); }
 .badge[data-tone="bad"]::before { background: var(--danger); }
 
-/* Tabs and payout window: radio buttons drawn as one segmented control. */
-.segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--card); border-radius: var(--radius-pill); padding: var(--space-1); }
-.segmented label { position: relative; }
-.segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-.segmented span { display: flex; align-items: center; justify-content: center; gap: var(--space-1); padding: var(--space-2); border-radius: var(--radius-pill); color: var(--text-muted); font-weight: 500; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
-.segmented input:checked + span { background: var(--control); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-field); }
-.segmented input:focus-visible + span { outline: 2px solid var(--blacklight); outline-offset: 2px; }
-
 /* The one big action of each screen. */
 .action { width: 100%; padding: var(--space-4); border-radius: var(--radius-block); background: var(--ultraviolet); color: var(--paper); font-size: 17px; font-weight: 500; transition: background var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .action:hover:not(:disabled) { background: var(--ultraviolet-hover); }
@@ -125,20 +120,25 @@ button.pill:hover { background: var(--line); }
 .action.secondary { background: var(--block); color: var(--text); }
 .action.secondary:hover:not(:disabled) { background: var(--control); }
 
-/* Deposit. */
-.qr { background: var(--qr-paper); border-radius: var(--radius-control); image-rendering: pixelated; justify-self: center; max-width: 100%; height: auto; }
-.block:has(> .qr) .help { text-align: center; }
-.deadline { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); }
-.deadline .badge { font-family: var(--font-mono); color: var(--text); }
+/* Deposit: QR code with the eye in its centre, address field, warning. */
+.qr { justify-self: center; background: var(--qr-paper); border-radius: var(--radius-block); image-rendering: pixelated; max-width: 100%; height: auto; }
+.address-field { display: flex; align-items: center; gap: var(--space-2); background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); }
+.address-field .address { flex: 1; font-size: 13px; line-height: 1.45; }
+.warning { display: flex; gap: var(--space-2); color: var(--danger); font-size: 13px; }
+.warning .icon { width: 15px; height: 15px; margin-top: 2px; }
+.deadline { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: 13px; }
+.timer { font-family: var(--font-mono); color: var(--text); background: var(--control); border-radius: var(--radius-pill); padding: 0 var(--space-2); }
+.private-banner { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+.qr-placeholder { display: grid; place-items: center; align-content: center; gap: var(--space-3); min-height: var(--qr-size); color: var(--text-muted); font-size: 14px; }
+.spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--control); border-top-color: var(--blacklight); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.more { color: var(--text-muted); font-size: 13px; }
+.more summary { cursor: pointer; width: fit-content; border-radius: var(--space-1); }
+.more summary:hover { color: var(--text-secondary); }
+.more[open] { display: grid; gap: var(--space-2); }
+.more .details { padding-top: var(--space-1); }
 
 /* Status. */
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); font-size: 13px; color: var(--text-muted); }
-.steps li { display: grid; gap: var(--space-2); }
-.steps li::before { content: ""; height: 3px; border-radius: var(--radius-pill); background: var(--control); }
-.steps li[data-state="done"] { color: var(--text-secondary); }
-.steps li[data-state="done"]::before { background: var(--success); }
-.steps li[data-state="current"] { color: var(--text); }
-.steps li[data-state="current"]::before { background: var(--blacklight); }
 .outcome[data-outcome="paid"] { color: var(--text); }
 .details { display: grid; gap: var(--space-2); font-size: 14px; }
 .details div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 28px; }
@@ -160,28 +160,83 @@ button.pill:hover { background: var(--line); }
 .links button:hover { color: var(--text); }
 .footnote { text-align: center; }
 
-/* The Private toggle: a checkbox drawn as a switch. */
-.switch-label { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: 500; cursor: pointer; }
+/* The Private row: the eye, a label, one sentence, a checkbox drawn as a switch. */
+.private-row { display: flex; align-items: center; gap: var(--space-3); background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-block); padding: var(--space-3) var(--space-4); transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.private-row[data-on="true"] { background: var(--ultraviolet-dim); border-color: var(--ultraviolet); }
+.private-label { flex: 1; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.eye-mark { width: var(--eye-size); height: auto; flex: none; }
 .switch { appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: var(--radius-pill); background: var(--control); box-shadow: inset 0 0 0 1px var(--line-field); cursor: pointer; transition: background var(--fast) var(--ease); }
 .switch::before { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--text-muted); transition: transform var(--fast) var(--ease), background var(--fast) var(--ease); }
 .switch:checked { background: var(--ultraviolet); box-shadow: none; }
 .switch:checked::before { transform: translateX(18px); background: var(--paper); }
 
-/* Header account, balance, confirmation. */
 .account-pill { color: var(--text-secondary); }
-.tabs { background: var(--block); }
-.tabs span { padding: var(--space-3); }
-.balance { font-size: 28px; line-height: 1.2; letter-spacing: -0.02em; }
-.balance small { font-size: 15px; color: var(--text-muted); letter-spacing: 0; }
-.confirm { color: var(--text); }
+
+/* Home: balance and the two buttons that open the modal. */
+.wallet-home { display: grid; gap: var(--space-2); padding: var(--space-4); }
+.balance { font-size: 40px; line-height: 1.1; font-weight: 400; letter-spacing: -0.03em; }
+.balance small { font-size: 17px; color: var(--text-muted); letter-spacing: 0; }
+.home-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); margin-top: var(--space-4); }
+.confirm { color: var(--text); font-size: 14px; }
 .notice { color: var(--warning); font-size: 14px; padding: 0 var(--space-2); }
+
+/* The modal: a dim layer, a centred dialog, a title with a close button, tabs underlined. */
+.modal-backdrop { position: fixed; inset: 0; z-index: 5; background: var(--backdrop); }
+.modal { position: fixed; inset: 0; z-index: 6; margin: auto; width: min(100% - 2 * var(--modal-gutter), var(--modal-width)); height: fit-content; max-height: calc(100dvh - 2 * var(--modal-gutter)); overflow: auto; padding: 0; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-card); box-shadow: var(--shadow-modal); }
+.modal-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-4) var(--space-2); }
+.modal-head h2 { font-size: 17px; font-weight: 500; }
+.modal-head .badge { margin-left: var(--space-2); }
+.modal-content { padding: var(--space-4); }
+.tabs { display: flex; gap: var(--space-6); padding: 0 var(--space-4); border-bottom: 1px solid var(--line); }
+.tabs label { position: relative; }
+.tabs input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.tabs span { display: block; padding: var(--space-3) 0; color: var(--text-muted); font-weight: 500; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.tabs input:checked + span { color: var(--text); border-bottom-color: var(--text); }
+.tabs input:focus-visible + span { outline: 2px solid var(--blacklight); outline-offset: 2px; }
+
+/* Token and network in one small badge, then labelled fields. */
+.asset-pill { justify-self: start; display: inline-flex; align-items: center; gap: var(--space-2); background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-pill); padding: var(--space-1) var(--space-3); font-size: 14px; font-weight: 500; }
+.asset-network { color: var(--text-muted); font-weight: 400; }
+.asset-network::before { content: "·"; margin-right: var(--space-2); }
+.field-group { display: grid; gap: var(--space-1); min-width: 0; }
+.field-label { color: var(--text-secondary); font-size: 13px; }
+.input-box { display: flex; align-items: center; gap: var(--space-2); background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-1) var(--space-3); }
+.input-box:focus-within { border-color: var(--blacklight); }
+.unit { color: var(--text-muted); font-weight: 500; }
+.field-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.available { color: var(--text-secondary); }
+.link-button { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--blacklight); font-size: 13px; font-weight: 500; border-radius: var(--space-1); white-space: nowrap; }
+.link-button:hover { color: var(--text); }
+.summary { display: grid; gap: var(--space-1); font-size: 14px; }
+.summary div { display: flex; justify-content: space-between; gap: var(--space-3); }
+.summary dt { color: var(--text-muted); }
+.summary dd { text-align: right; }
+
+/* One transfer, in place: one word with its signal, one bar, one line. */
+.status-compact { display: grid; gap: var(--space-3); padding: var(--space-4); background: var(--block); border-radius: var(--radius-block); }
+.status-head { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 20px; font-weight: 500; }
+.status-head::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); }
+.status-head[data-tone="good"]::before { background: var(--success); }
+.status-head[data-tone="wait"]::before { background: var(--warning); }
+.status-head[data-tone="active"]::before { background: var(--blacklight); }
+.status-head[data-tone="bad"]::before { background: var(--danger); }
+.progress { height: 4px; border-radius: var(--radius-pill); background: var(--control); overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--blacklight); transform-origin: left; transform: scaleX(0); transition: transform var(--fast) var(--ease); }
+.progress[data-step="1"] span { transform: scaleX(0.34); }
+.progress[data-step="2"] span { transform: scaleX(0.67); }
+.progress[data-step="3"] span { transform: scaleX(1); background: var(--success); }
+.copy-action { display: flex; align-items: center; justify-content: center; }
+.tx-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.tx-links .icon { width: 13px; height: 13px; }
+.recovery .row { padding-top: var(--space-1); }
 
 @media (max-width: 420px) {
   body { padding: var(--space-2); }
-  .amount-input, .amount { font-size: 32px; }
+  .balance { font-size: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+  .spinner { animation-duration: 3s; }
 }
 
 /* Fake mode only: the boxes that stand in for Privy's sign-in and confirmation screens. */

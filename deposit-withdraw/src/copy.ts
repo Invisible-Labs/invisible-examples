@@ -15,15 +15,17 @@ const localDayAndTime = (ms: number) =>
 export const NOT_FOLLOWED_TEXT = "We could not check this transfer. Your funds are not affected.";
 export const WINDOW_CLOSED_TEXT = "This deposit window has closed. Do not send anything to this address. Start a new deposit.";
 export const PAYMENT_SENT_TEXT = "Payment sent, waiting for confirmation.";
-export const PRIVATE_DEPOSIT_HELP = "Your SOL arrives with no direct link on Solana between the wallet you pay from and your wallet here.";
-export const PRIVATE_DEPOSIT_OFF_HELP = "Turn on to deposit with no direct link on Solana between the wallet you pay from and your wallet here.";
-export const PRIVATE_WITHDRAW_HELP = "Your SOL arrives with no direct link on Solana between your wallet here and the address you withdraw to.";
-export const PUBLIC_DEPOSIT_HELP = "Send SOL from any wallet. This deposit is public: anyone can see which wallet funded your wallet here.";
+// The Private row: one sentence each, no jargon.
+export const PRIVATE_DEPOSIT_HELP = "No public link between the wallet you pay from and your wallet here.";
+export const PUBLIC_DEPOSIT_HELP = "Off: anyone can see which wallet funded your wallet here.";
+export const PRIVATE_WITHDRAW_HELP = "No public link between your wallet here and the address you send to.";
+export const PUBLIC_WITHDRAW_HELP = "Off: anyone can see that your wallet here paid this address.";
+/** The line under the public deposit address. */
+export const PUBLIC_DEPOSIT_RULE_TEXT = "Send SOL from any wallet or exchange. Any amount.";
+export const WITHDRAW_WARNING_TEXT = "Check the address. Withdrawals cannot be reversed.";
 export const BALANCE_UNKNOWN_TEXT = "Balance unavailable right now.";
 /** A private deposit before anything is credited: its request carries no amount. */
 export const WAITING_FOR_DEPOSIT_TEXT = "Waiting for a deposit";
-export const DEPOSIT_RULE_TEXT =
-  "One transfer, from a wallet you own. The first transfer in this range sets the amount; another amount, a second transfer or a late one is not credited.";
 /** "Send between 1.5 and 100 SOL": the accepted range of a deposit address, inclusive. */
 export const depositRangeText = (minLamports: number, maxLamports: number) => `Send between ${lamportsToSolString(minLamports)} and ${sol(maxLamports)}`;
 /** The amount of an operation, or "Waiting for a deposit" while a private deposit is not credited. */
@@ -152,3 +154,34 @@ export function statusBadge(operation: OperationView): Badge {
 /** Still moving: the page checks it often. */
 export const isActive = (operation: OperationView) =>
   operation.private ? operation.outcome === null : operation.payment?.state === "signed" || operation.payment?.state === "to_sign";
+
+/** The compact status of an operation, as an exchange shows it: one word, one short line. */
+export type CompactStatus = { headline: string; line: string; tone: Badge["tone"] };
+
+/** A private deposit whose address closed before any payment: a new one is needed. */
+export const depositWindowClosed = (operation: OperationView) =>
+  operation.kind === "deposit" && operation.outcome === null && operation.phase === "awaiting_deposit" && !operation.paymentSeen && operation.depositRequest === null;
+
+/** Over: nothing will change any more, a new one can start. */
+export const isFinished = (operation: OperationView) => !isActive(operation) || depositWindowClosed(operation);
+
+export function compactStatus(operation: OperationView): CompactStatus {
+  const { tone, label } = statusBadge(operation);
+  const deposit = operation.kind === "deposit";
+  if (operation.private && operation.outcome === "paid") {
+    const gross = operation.receivedLamports ?? operation.amountLamports;
+    const fees = gross === null ? "" : ` · fees ${sol(gross - operation.paidLamports)}`;
+    return { headline: "Delivered", line: `${sol(operation.paidLamports)} ${deposit ? "received" : "delivered"}${fees}`, tone };
+  }
+  if (operation.private && operation.outcome === null && !operation.notFollowed && operation.phase === "processing") {
+    const received = operation.receivedLamports === null ? "" : `${sol(operation.receivedLamports)} · `;
+    const line = operation.paidLamports > 0
+      ? `${lamportsToSolString(operation.paidLamports)} of ${amountText(operation)} sent`
+      : operation.payoutDeadlineMs !== null ? `${received}expected by ${localDayAndTime(operation.payoutDeadlineMs)}` : `${received}waiting for a match`;
+    return { headline: "Payment received", line, tone };
+  }
+  if (deposit && operation.outcome === null && operation.paymentSeen) return { headline: "Payment detected", line: "Waiting for confirmation.", tone };
+  if (depositWindowClosed(operation)) return { headline: "Expired", line: "The address closed before any payment. Do not send to it.", tone: "quiet" };
+  const line = operation.outcome !== null ? outcomeText({ ...operation, outcome: operation.outcome }) : operation.notFollowed ? NOT_FOLLOWED_TEXT : progressText(operation);
+  return { headline: label, line, tone };
+}

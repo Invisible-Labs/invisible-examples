@@ -1,7 +1,14 @@
 # Deposit and withdraw with a Private toggle, with Privy embedded wallets
 
 An app where users sign in with [Privy](https://www.privy.io) (email or social) and each gets an
-embedded Solana wallet. Its Deposit screen and its Withdraw screen each get one switch: **Private**.
+embedded Solana wallet. The page shows the balance with a **Deposit** and a **Withdraw** button. Each
+opens one compact modal, laid out like the deposit modal of an exchange (token and network, QR code,
+address with a copy button, one big button), and each tab gets one switch: **Private**.
+The Deposit tab opens on the wallet address; turning Private on (off by default) fetches a one-time
+private address and shows it in its place, turning it off shows the wallet address again.
+The deposit (and a withdrawal) is then followed in place, in the same modal: payment received, one
+progress bar, delivered with its Solscan link, then **Done** or **New deposit**. "Your transfers"
+opens the same compact status.
 
 - **Off**: the usual flow. Deposit: the user sends SOL to their wallet address. Withdraw: one direct
   transfer to the address they give. Both are public.
@@ -26,7 +33,7 @@ Node.js `^22.23.4`, `^24.22.1` or `^26.12.1` (the range of the SDK).
 cd deposit-withdraw
 npm ci
 
-# Look around first: fake network, fake SOL, fake sign-in, transfers finish by themselves.
+# Look around first: fake network, fake SOL, automatic fake sign-in, transfers finish by themselves.
 npm run start:fake
 
 # The real thing, on Mainnet, with your Privy app (next section).
@@ -34,7 +41,13 @@ cp .env.example .env    # then set PRIVY_APP_ID and PRIVY_APP_SECRET
 npm start
 ```
 
-Open http://localhost:5180 and press **Sign in**.
+Open http://localhost:5180. With `npm start`, press **Sign in**. With `npm run start:fake`, the page signs in by
+itself with a new fake wallet (kept across reloads; **Sign out** gives a new one), and plays a demo
+with no click: a few seconds after a deposit address is shown (the wallet's, or a private one), an
+imaginary outside wallet pays it 2.5 SOL and the modal goes on to "Delivered" by itself (~5 s for the
+wallet address, ~20 s for a private deposit, ~10 s of it waiting for a match). A withdrawal plays to
+the end after **Confirm**: the fake wallet signs at once, with no confirmation screen.
+`FAKE_CONTROL=1` turns the demo off, for scripted tests.
 
 `npm start` runs the API server (port 8787, this machine only) and the page (port 5180, Vite, which
 forwards `/api` to the server). `npm run server` and `npm run web` start them separately. Without
@@ -116,7 +129,7 @@ The page never sends a transaction: the wallet only signs, and the server sends.
 
 ### Private deposit
 
-1. The user asks for a deposit address. There is no amount to type: the server calls
+1. The user turns Private on, on the deposit screen. There is no amount to type: the server calls
    `createTransfer` with `destination` = the user's Privy wallet and `userId` = the Privy user id,
    and no amount.
 2. The page shows the one-time deposit address, a QR code of that address only (no amount in it),
@@ -175,8 +188,9 @@ click or a repeated request returns the same operation.
 | **No priority fee.** A payment can fail to land when the network is busy; it is then offered again. | `server/walletPayment.ts` | Your fee policy |
 | **The wallet address is read once**, at the user's first request. | `server/accounts.ts` | Your own rule if users can change wallets |
 
-`npm run start:fake` replaces Privy with `test/fakePrivy.ts` (any name signs in, a fake wallet
-signs after an "Approve" box) and always listens on this machine only.
+`npm run start:fake` replaces Privy with `test/fakePrivy.ts` (the page signs in by itself with a
+generated name; a fake wallet signs at once in the demo, after an "Approve" box under
+`FAKE_CONTROL=1`) and always listens on this machine only.
 
 Embedded wallets that pay through a program (smart wallets, multisigs) cannot use the withdraw
 toggle: Invisible only detects a direct transfer from the paying wallet. The deposit toggle still
@@ -223,6 +237,7 @@ server/
   store.ts            the JSON file database
 shared/api.ts         what the API answers
 src/                  the page (React, one CSS file, no Invisible SDK, no secret)
+  ui.tsx              shared pieces: the modal (a native <dialog>), the Private switch, the QR code
   session/            sign-in and wallet: PrivySession.tsx (Privy), FakeSession.tsx (fake mode)
 test/                 scripted fakes of the SDK, of a Solana RPC and of Privy, and the tests
                       (privy.test.ts runs the real Privy library against a local stand-in)
@@ -230,11 +245,14 @@ test/                 scripted fakes of the SDK, of a Solana RPC and of Privy, a
 
 ## What users are told
 
-- One transfer between 1.5 and 100 SOL, before the time shown, from a wallet they own. The first
-  transfer in this range sets the amount.
-- Another amount, a second transfer or a late one is not credited.
-- What is credited is the amount received, shown once it arrives.
-- The Recovery Code is shown once, as soon as the transfer exists. "Recover with a code" refunds a
+- The Private toggle is one line: the eye, "Private" and a switch. Its one-sentence explanation
+  is a tooltip.
+- Under the address: one transfer between 1.5 and 100 SOL, before the time shown, from their own
+  wallet. The first transfer in this range sets the amount; another amount, a second transfer or a
+  late one is not credited (this example keeps the screen short and does not spell this out).
+- What is credited is the amount received, shown once it arrives. Each payout, refund and wallet
+  payment links to its transaction on Solscan.
+- The Recovery Code is available once, as soon as the transfer exists, folded under "Recovery code". "Recover with a code" refunds a
   deposit to the wallet that paid it, until the payout is locked.
 - Errors are sentences. No code, no lamports, no raw error reaches the page or a log line with a
   Recovery Code.

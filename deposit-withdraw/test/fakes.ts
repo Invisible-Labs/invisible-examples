@@ -25,7 +25,18 @@ const PREFLIGHT_FAILURE = -32002;
 /** What a fake payout keeps back, so "received" differs from "sent" as on Mainnet. */
 export const FAKE_COST_LAMPORTS = 10_000_000;
 /** Fake mode for people: what the imaginary outside wallet sends, any amount in the range. */
-const AUTO_DEPOSIT_LAMPORTS = 2_500_000_000;
+export const AUTO_DEPOSIT_LAMPORTS = 2_500_000_000;
+/** Fake mode for people: the outside wallet pays a few seconds after the address is shown. */
+const AUTO_PAY_AFTER_MS = 3_500;
+/**
+ * Fake mode for people: after the payment, ~10 s waiting for a match (the longest step), then the
+ * payout is locked, half sent, then all sent.
+ */
+const AUTO_LOCK_AFTER_MS = 10_000;
+const AUTO_HALF_PAID_AFTER_MS = 12_000;
+const AUTO_PAID_AFTER_MS = 14_000;
+const AUTO_PAYOUT_WINDOW_MS = 10_000;
+const AUTO_REFUND_AFTER_MS = 4_000;
 
 /** Real SDK errors, to exercise the error-to-sentence mapping. */
 export const FAKE_ERRORS = {
@@ -180,7 +191,7 @@ export class FakeWorld {
   private acceptRefund(item: FakeTransfer | undefined, tracked: boolean) {
     if (!item || item.result || !item.last?.refundable) throw FAKE_ERRORS.refundRefused();
     this.advance(item.transfer.transferId, { phase: "refunding", refundable: false });
-    if (this.auto) setTimeout(() => this.finish(item.transfer.transferId, "refunded"), 4_000).unref();
+    if (this.auto) setTimeout(() => this.finish(item.transfer.transferId, "refunded"), AUTO_REFUND_AFTER_MS).unref();
     return { transferId: item.transfer.transferId, amountLamports: item.received ?? 0, tracked };
   }
 
@@ -222,7 +233,7 @@ export class FakeWorld {
     } else if (outcome === "refunded") {
       const refundedLamports = received! - FEE_LAMPORTS;
       if (item.payer) this.credit(item.payer, refundedLamports);
-      result = { transferId, outcome, signature: null, refundedLamports };
+      result = { transferId, outcome, signature: `fake-refund-${transferId}`, refundedLamports };
     } else {
       result = { transferId, outcome };
     }
@@ -272,12 +283,18 @@ export class FakeWorld {
     this.advance(item.transfer.transferId, { phase: "processing", refundable: true, receivedLamports: lamports });
     if (!this.auto) return;
     const id = item.transfer.transferId;
-    setTimeout(() => this.advance(id, { refundable: false, payoutDeadlineMs: Date.now() + 20_000 }), 12_000).unref();
-    setTimeout(() => this.advance(id, { paidLamports: Math.floor(lamports / 2) }), 18_000).unref();
-    setTimeout(() => this.finish(id, "paid"), 24_000).unref();
+    setTimeout(() => this.advance(id, { refundable: false, payoutDeadlineMs: Date.now() + AUTO_PAYOUT_WINDOW_MS }), AUTO_LOCK_AFTER_MS).unref();
+    setTimeout(() => this.advance(id, { paidLamports: Math.floor(lamports / 2) }), AUTO_HALF_PAID_AFTER_MS).unref();
+    setTimeout(() => this.finish(id, "paid"), AUTO_PAID_AFTER_MS).unref();
   }
 
-  /** Fake mode for people: an imaginary outside wallet pays each private deposit after a while. */
+  /** Fake mode for people: an imaginary outside wallet pays the user's own wallet, a few seconds from now. */
+  autoPayWallet(walletAddress: string): void {
+    if (!this.auto) return;
+    setTimeout(() => this.payFromOutside(walletAddress, AUTO_DEPOSIT_LAMPORTS), AUTO_PAY_AFTER_MS).unref();
+  }
+
+  /** Fake mode for people: an imaginary outside wallet pays each private deposit a few seconds after it is shown. */
   private autoPayDeposit(transferId: string): void {
     setTimeout(() => {
       const item = this.items.get(transferId);
@@ -285,7 +302,7 @@ export class FakeWorld {
       if (item && !item.last && !this.sends.some((send) => send.to === item.transfer.depositAddress) && item.transfer.metadata.kind === "deposit") {
         this.payFromOutside(item.transfer.depositAddress, AUTO_DEPOSIT_LAMPORTS);
       }
-    }, 20_000).unref();
+    }, AUTO_PAY_AFTER_MS).unref();
   }
 
   // ---------------------------------------------------------------------------------------------

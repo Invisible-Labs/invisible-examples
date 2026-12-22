@@ -1,14 +1,16 @@
-// The withdraw screen: amount, outside address, and the Private toggle. On: the server opens a
+// The withdraw screen, laid out like the withdraw modal of an exchange: token and network, amount
+// with "Use MAX" and the available balance, the address to send to, the Private row, the network
+// fee and what the recipient gets, one big button and a short warning. On: the server opens a
 // private transfer to that address and the user's wallet pays its deposit address. Off: one
 // direct, public transfer. Either way the page asks first, then the wallet shows its own
 // confirmation before it signs. A private withdrawal is always instant: no payout window to choose.
 import { useRef, useState, type FormEvent } from "react";
 import type { AppState } from "../shared/api.ts";
-import { PRIVATE_WITHDRAW_HELP } from "./copy.ts";
+import { PRIVATE_WITHDRAW_HELP, PUBLIC_WITHDRAW_HELP, WITHDRAW_WARNING_TEXT } from "./copy.ts";
 import { lamportsToSolString, looksLikeAddress, sol, solToLamports } from "./money.ts";
-import { Block, Icon, PrivateSwitch } from "./ui.tsx";
+import { AssetRow, Icon, PrivateSwitch, Warning } from "./ui.tsx";
 
-const PUBLIC_WITHDRAW_HELP = "Toggle off: one direct transfer. Anyone can see that your wallet here paid this address.";
+const NO_VALUE = "-";
 
 export type WithdrawInput = { amountSol: string; destination: string; isPrivate: boolean };
 type Props = { state: AppState; busy: boolean; /** The wallet's confirmation screen is open. */ signing: boolean; error: string | null; onWithdraw: (input: WithdrawInput) => void };
@@ -38,7 +40,7 @@ export function WithdrawTab({ state, busy, signing, error, onWithdraw }: Props) 
     : isPrivate && (amountLamports < min || amountLamports > max) ? range
     : !isPrivate && amountLamports < rentMin ? `At least ${sol(rentMin)}`
     : left !== null && left < 0 ? "Not enough balance"
-    : left !== null && left > 0 && left < rentMin ? `Use Max, or leave ${sol(rentMin)}`
+    : left !== null && left > 0 && left < rentMin ? `Use MAX, or leave ${sol(rentMin)}`
     : to === "" ? "Paste an address"
     : !looksLikeAddress(to) ? "Enter a valid address"
     : to === state.account.walletAddress ? "Enter an outside address"
@@ -61,38 +63,51 @@ export function WithdrawTab({ state, busy, signing, error, onWithdraw }: Props) 
     onWithdraw({ amountSol: amount.trim(), destination: to, isPrivate });
   }
 
+  const received = amountLamports === null || amountLamports === 0 ? NO_VALUE : isPrivate ? `${sol(amountLamports)} minus fees` : sol(amountLamports);
+
   return (
     <form onSubmit={onSubmit} className="stack" noValidate>
-      <Block label={<label htmlFor="withdraw-amount">You withdraw</label>} aside={spendable !== null && <button type="button" className="pill max" onClick={useMax}>Max</button>}>
-        <div className="field-row">
-          <input id="withdraw-amount" name="amount" className="amount-input" inputMode="decimal" autoComplete="off" placeholder="0" value={amount} onChange={(event) => edit(setAmount)(event.target.value)} />
-          <span className="pill token"><span className="token-dot" aria-hidden="true" />SOL</span>
+      <AssetRow />
+      <div className="field-group">
+        <label className="field-label" htmlFor="withdraw-amount">Amount</label>
+        <div className="input-box">
+          <input id="withdraw-amount" name="amount" className="text-input" inputMode="decimal" autoComplete="off" placeholder="0" value={amount} onChange={(event) => edit(setAmount)(event.target.value)} />
+          <span className="unit">SOL</span>
         </div>
-      </Block>
+        <div className="field-foot">
+          <span className="help">Available: <span className="available">{spendable === null ? NO_VALUE : sol(spendable)}</span></span>
+          {spendable !== null && <button type="button" className="link-button max" onClick={useMax}>Use MAX</button>}
+        </div>
+      </div>
       {/* A long address is cut by the field: once it looks right it is shown in full, to be checked. */}
-      <Block label={<label htmlFor="destination">To</label>} help={looksLikeAddress(to) ? <code className="address">{to}</code> : "An address outside this app. One you have never used is best."}>
-        <div className="field-row">
+      <div className="field-group">
+        <label className="field-label" htmlFor="destination">Send to</label>
+        <div className="input-box">
           <input
-            id="destination" name="destination" ref={destinationInput} className="text-input mono" placeholder="Enter wallet address"
+            id="destination" name="destination" ref={destinationInput} className="text-input mono" placeholder="Destination wallet address"
             autoComplete="off" spellCheck={false} value={destination} onChange={(event) => edit(setDestination)(event.target.value)}
           />
-          <button type="button" className="pill" onClick={paste}><Icon name="copy" />Paste</button>
+          <button type="button" className="link-button" onClick={paste}><Icon name="copy" />Paste</button>
         </div>
-      </Block>
-      <PrivateSwitch id="private-withdraw" label="Private withdraw" help={isPrivate ? `${PRIVATE_WITHDRAW_HELP} ${range}.` : PUBLIC_WITHDRAW_HELP} checked={isPrivate} onChange={edit(setPrivate)} />
+        {looksLikeAddress(to) && <code className="address address-check">{to}</code>}
+      </div>
+      <PrivateSwitch id="private-withdraw" help={isPrivate ? PRIVATE_WITHDRAW_HELP : PUBLIC_WITHDRAW_HELP} checked={isPrivate} onChange={edit(setPrivate)} />
+      <dl className="summary">
+        <div><dt>Network fee</dt><dd>{sol(fee)}</dd></div>
+        <div><dt>Recipient gets</dt><dd>{received}</dd></div>
+      </dl>
       {error && <p role="alert" className="error">{error}</p>}
       {confirming && missing === null && amountLamports !== null && (
-        <Block>
-          <p className="confirm" role="status">
-            Send {sol(amountLamports)} {isPrivate ? "privately " : ""}to <code className="address">{to}</code>?
-            {isPrivate ? " Sent as soon as it is matched, sometimes in 2 or 3 parts, with no guaranteed time. The recipient gets slightly less: fees are taken from the amount." : " This transfer is public and cannot be undone."}
-          </p>
-        </Block>
+        <p className="confirm" role="status">
+          Send {sol(amountLamports)} {isPrivate ? "privately " : ""}to <code className="address">{to}</code>?
+          {isPrivate ? " Sent as soon as it is matched, sometimes in 2 or 3 parts, with no guaranteed time. The recipient gets slightly less: fees are taken from the amount." : " This transfer is public and cannot be undone."}
+        </p>
       )}
       <button className="action" disabled={missing !== null || busy}>
         {signing ? "Confirm in your wallet..." : busy ? (isPrivate ? "Verifying the service..." : "Preparing...") : (missing ?? (confirming ? "Confirm" : isPrivate ? "Withdraw privately" : "Withdraw"))}
       </button>
       {confirming && !busy && <button type="button" className="action secondary" onClick={() => setConfirming(false)}>Back</button>}
+      <Warning>{WITHDRAW_WARNING_TEXT}</Warning>
     </form>
   );
 }

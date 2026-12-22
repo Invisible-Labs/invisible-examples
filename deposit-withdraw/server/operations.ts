@@ -337,6 +337,8 @@ export class Operations {
       payoutDeadlineMs: leg?.last?.payoutDeadlineMs ?? null,
       outcome: result?.outcome ?? null,
       refundedLamports: result?.outcome === "refunded" ? result.refundedLamports : null,
+      payoutSignatures: result?.outcome === "paid" ? result.payouts.map((payout) => payout.signature) : [],
+      refundSignature: result?.outcome === "refunded" ? result.signature : null,
       notFollowed: result === null && this.notFollowed.has(operation.id),
       paymentSeen: leg?.paymentSeen ?? false,
       payment: operation.payment && { state: operation.payment.state, signature: operation.payment.signature },

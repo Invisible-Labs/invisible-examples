@@ -234,6 +234,8 @@ describe("private deposit", () => {
     world.finish(id, "paid");
     const paid = await operation(alice, id, (candidate) => candidate.outcome === "paid");
     assert.deepEqual([paid.receivedLamports, paid.amountLamports, paid.paidLamports], [sent, sent, sent - FAKE_COST_LAMPORTS]);
+    // The page links each payout transaction in an explorer.
+    assert.deepEqual([paid.payoutSignatures, paid.refundSignature], [[`fake-payout-${id}`], null]);
     assert.equal((await alice.state()).balanceLamports, paid.paidLamports);
     world.finish(id, "paid"); // a repeated outcome changes nothing
     assert.equal((await alice.state()).balanceLamports, paid.paidLamports);
@@ -319,6 +321,7 @@ describe("private withdraw", () => {
     await operation(carol, id, (candidate) => candidate.phase === "refunding");
     world.finish(id, "refunded");
     const refunded = await operation(carol, id, (candidate) => candidate.outcome === "refunded");
+    assert.deepEqual([refunded.refundSignature, refunded.payoutSignatures], [`fake-refund-${id}`, []]);
     assert.equal(refunded.refundedLamports, 2 * SOL - FEE);
     assert.equal((await carol.state()).balanceLamports, 5 * SOL - 2 * FEE);
     assert.equal((await carol.call("POST", `/api/operations/${id}/refund`)).status, 409);
