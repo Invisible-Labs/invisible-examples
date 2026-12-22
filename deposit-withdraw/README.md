@@ -15,7 +15,7 @@ opens the same compact status.
 - **On**: the SOL goes through [Invisible](https://docs.invisible.exchange). There is no direct link
   on Solana between the user's outside wallet and their wallet in the app.
 
-> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+> Uses `@invisible-labs/sdk` 0.4.0, pinned in `package.json`: open-amount deposits, the request carries no amount.
 
 It is the "private toggle" pattern for apps with embedded wallets. A small Node server runs the
 Invisible SDK and decides everything about money; the React page asks, shows, and hands the user's

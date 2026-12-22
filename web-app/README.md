@@ -4,7 +4,7 @@
 
 > **Real funds.** The page runs on Solana **Mainnet**: deposits are real SOL (1.5 to 100 SOL).
 
-Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+Uses `@invisible-labs/sdk` 0.4.0, pinned in `package.json`: open-amount deposits, the request carries no amount.
 
 A React page built as one dark card: **Connect wallet** (one button, one small dialog listing every
 detected Solana wallet), enter recipient and payout window, click **Send privately**, then pick an

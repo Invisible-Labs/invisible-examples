@@ -2,7 +2,7 @@
 
 > **Real funds.** The bot runs on Solana **Mainnet**: deposits are real SOL (one transfer of 1.5 to 100 SOL).
 
-> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+> Uses `@invisible-labs/sdk` 0.4.0, pinned in `package.json`: open-amount deposits, the request carries no amount.
 
 **Live demo:** [@InvisibleDemoBot](https://t.me/InvisibleDemoBot) runs this Worker.
 
