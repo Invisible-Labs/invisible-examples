@@ -23,9 +23,9 @@ provider fee and the Solana network fees.
 ## Requirements
 
 - Node.js 22.21 or later (TypeScript runs directly, `--env-file-if-exists` is stable).
-- An `@invisible-labs/sdk` release that includes `@invisible-labs/sdk/transfer` (see its
-  changelog): `npm install @invisible-labs/sdk@latest`.
-- The `@invisible-labs/sdk` release with open-amount deposits: the request carries no amount.
+- `@invisible-labs/sdk` 0.4.0, pinned exactly in each `package.json` (open-amount deposits: the
+  request carries no amount). To move to a newer release, run
+  `npm install --save-exact @invisible-labs/sdk@<version>` in the folder and rerun its checks.
 
 ## Deploy
 

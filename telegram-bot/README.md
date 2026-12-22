@@ -3,7 +3,7 @@
 A Telegram bot that opens a private transfer, shows the deposit address, the accepted range and the
 Recovery Code, and reports the amount received and the outcome. One file: [`src/bot.ts`](src/bot.ts).
 
-> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+> Uses `@invisible-labs/sdk` 0.4.0, pinned in `package.json`: open-amount deposits, the request carries no amount.
 
 **Live demo:** [@InvisibleDemoBot](https://t.me/InvisibleDemoBot), on Solana Mainnet with real SOL.
 It runs the [Cloudflare Workers variant](cloudflare-worker): private chats only, at most 2 open

@@ -4,7 +4,7 @@ A small HTTP service for your own app or website: it opens a private transfer, r
 request and the Recovery Code, follows the transfer to its outcome in the background and can call
 your webhook. One file, `node:http` only: [`src/server.ts`](src/server.ts).
 
-> Requires the @invisible-labs/sdk release with open-amount deposits (the request carries no amount).
+> Uses `@invisible-labs/sdk` 0.4.0, pinned in `package.json`: open-amount deposits, the request carries no amount.
 
 **Live demo:** none on purpose (it holds an API key); run it locally in one minute (section 1).
 

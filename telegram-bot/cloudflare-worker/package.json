@@ -10,7 +10,7 @@
     "typecheck": "wrangler types && tsc --noEmit"
   },
   "dependencies": {
-    "@invisible-labs/sdk": "latest",
+    "@invisible-labs/sdk": "0.4.0",
     "grammy": "1.48.0"
   },
   "devDependencies": {
