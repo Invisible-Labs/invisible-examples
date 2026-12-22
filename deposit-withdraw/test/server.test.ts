@@ -12,12 +12,14 @@ import { solanaRpc } from "../server/solanaRpc.ts";
 import { getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { buildTransfer } from "../server/walletPayment.ts";
 import { FakePrivy } from "./fakePrivy.ts";
-import { FAKE_ERRORS, FakeWorld, type FakeErrorName } from "./fakes.ts";
+import { FAKE_COST_LAMPORTS, FAKE_ERRORS, FakeWorld, type FakeErrorName } from "./fakes.ts";
 
 const ORIGIN = "http://localhost:5180";
 const SOL = 1_000_000_000;
 const FEE = 5_000;
 const OUTSIDE = "SysvarRent111111111111111111111111111111111";
+const MIN_DEPOSIT = 1.5 * SOL;
+const MAX_DEPOSIT = 100 * SOL;
 const FAST = { settlePollMs: 10, rewatchMs: 10, depositSeenPollMs: 10, balanceTtlMs: 0 };
 // Nothing a user reads may look like this: codes, lamport counts, serialized objects.
 const RAW = /object Object|REJECTED|ERR_|INVALID_|RETRYABLE|NOISE_|awaiting_deposit|undefined|\d{7,}/;
@@ -153,7 +155,7 @@ describe("sign-in with Privy", () => {
     const headers = { origin: ORIGIN, authorization: `Bearer ${accessToken}` };
     const waiting = await request("GET", "/api/state", headers);
     assert.deepEqual([waiting.status, waiting.body.error.code], [409, "wallet_not_ready"]);
-    assert.equal((await request("POST", "/api/deposits", headers, { amountSol: "2", requestId: uuid() })).status, 409);
+    assert.equal((await request("POST", "/api/deposits", headers, { requestId: uuid() })).status, 409);
     privy.down = true;
     const down = await request("GET", "/api/state", headers);
     assert.deepEqual([down.status, down.body.error.code], [503, "sign_in_unreachable"]);
@@ -171,13 +173,13 @@ describe("private deposit", () => {
   let created: Json;
   const requestId = uuid();
 
-  test("a double click opens one transfer, to the user's Privy wallet, with the Privy user id as userId", async () => {
+  test("a double click opens one transfer, with no amount, to the user's Privy wallet, with the Privy user id as userId", async () => {
     alice = await signIn("alice");
     const wallet = (await alice.state()).account.walletAddress as string;
     world.createDelayMs = 50;
     const [first, second] = await Promise.all([
-      alice.call("POST", "/api/deposits", { amountSol: "2", requestId }),
-      alice.call("POST", "/api/deposits", { amountSol: "2", requestId }),
+      alice.call("POST", "/api/deposits", { requestId }),
+      alice.call("POST", "/api/deposits", { requestId }),
     ]);
     world.createDelayMs = 0;
     const creates = world.calls.filter((call) => call.name === "create");
@@ -185,7 +187,7 @@ describe("private deposit", () => {
     const input = creates[0]!.input as Json;
     assert.equal(input.destination, wallet);
     assert.equal(wallet, await privy.walletAddress(alice.accessToken));
-    assert.equal(input.amountLamports, 2 * SOL);
+    assert.ok(!("amountLamports" in input), "the request carries no amount");
     assert.equal(input.userId, "did:privy:fake-alice"); // the Privy user id: not the wallet address
     assert.equal(first.status, 201);
     assert.equal(first.body.operation.id, second.body.operation.id);
@@ -196,38 +198,69 @@ describe("private deposit", () => {
     // The page gets the one-time address, never the wallet address, for this deposit.
     assert.notEqual(created.operation.depositRequest.address, wallet);
     assert.ok(created.operation.depositRequest.remainingMs > 0);
+    // The page shows the range of the transfer, and no amount until one is credited.
+    assert.deepEqual([created.operation.depositRequest.minLamports, created.operation.depositRequest.maxLamports], [MIN_DEPOSIT, MAX_DEPOSIT]);
+    assert.deepEqual([created.operation.amountLamports, created.operation.receivedLamports], [null, null]);
   });
 
   test("a second private deposit waits for the first one", async () => {
-    const again = await alice.call("POST", "/api/deposits", { amountSol: "3", requestId: uuid() });
+    const again = await alice.call("POST", "/api/deposits", { requestId: uuid() });
     assert.equal(again.status, 409);
     assert.equal(world.calls.filter((call) => call.name === "create").length, 1);
   });
 
-  test("amounts outside 1.5 to 100 SOL are refused with a sentence, before any transfer", async () => {
+  test("an amount sent by an older page is ignored: never checked, never passed to the transfer", async () => {
     const bob = await signIn("amounts");
-    for (const amountSol of ["1.49", "100.000000001", "2,5", "abc", "1e3", ""]) {
-      const reply = await bob.call("POST", "/api/deposits", { amountSol, requestId: uuid() });
-      assert.equal(reply.status, 400, amountSol);
-      assert.equal(reply.body.error.message, "Amount must be 1.5 to 100 SOL.");
-    }
-    assert.equal(world.calls.filter((call) => call.name === "create").length, 1);
+    const reply = await bob.call("POST", "/api/deposits", { amountSol: "abc", requestId: uuid() });
+    assert.equal(reply.status, 201);
+    assert.ok(!("amountLamports" in (world.calls.findLast((call) => call.name === "create")!.input as Json)));
+    world.finish(reply.body.operation.id, "expired");
+    await operation(bob, reply.body.operation.id, (candidate) => candidate.outcome === "expired");
   });
 
-  test("the payment hides the request; paid credits the wallet once with what arrived", async () => {
+  test("the payment hides the request; the amount received is credited, a second payment is not", async () => {
     const id = created.operation.id as string;
-    world.payFromOutside(created.operation.depositRequest.address, 2 * SOL);
+    const address = created.operation.depositRequest.address as string;
+    const sent = 2.5 * SOL; // any amount in the range: the user chose it in their wallet
+    world.payFromOutside(address, sent);
     const processing = await operation(alice, id, (candidate) => candidate.phase === "processing");
     assert.equal(processing.depositRequest, null);
     assert.equal(processing.refundable, true);
+    assert.deepEqual([processing.receivedLamports, processing.amountLamports], [sent, sent]);
+    world.payFromOutside(address, 3 * SOL); // a second payment: not credited
+    assert.equal(world.transfer(id)!.received, sent);
     world.advance(id, { refundable: false, paidLamports: SOL }); // first part of an instant payout
     assert.equal((await operation(alice, id, (candidate) => candidate.paidLamports === SOL)).outcome, null);
     world.finish(id, "paid");
     const paid = await operation(alice, id, (candidate) => candidate.outcome === "paid");
-    assert.equal(paid.paidLamports, 2 * SOL - 10_000_000);
+    assert.deepEqual([paid.receivedLamports, paid.amountLamports, paid.paidLamports], [sent, sent, sent - FAKE_COST_LAMPORTS]);
     assert.equal((await alice.state()).balanceLamports, paid.paidLamports);
     world.finish(id, "paid"); // a repeated outcome changes nothing
     assert.equal((await alice.state()).balanceLamports, paid.paidLamports);
+  });
+
+  test("a payment outside the range, or a late one, is not credited: no amount, no payout", async () => {
+    const olaf = await signIn("olaf");
+    const wallet = (await olaf.state()).account.walletAddress as string;
+    const uncredited = async (lamports: number, late = false) => {
+      if (late) world.depositWindowMs = -1; // the deadline is already over when the user pays
+      const created = await olaf.call("POST", "/api/deposits", { requestId: uuid() });
+      world.depositWindowMs = 15 * 60_000;
+      assert.equal(created.status, 201);
+      const id = created.body.operation.id as string;
+      world.payFromOutside(world.transfer(id)!.transfer.depositAddress, lamports);
+      await sleep(60);
+      const seen = await operation(olaf, id, () => true);
+      assert.deepEqual([seen.phase, seen.receivedLamports, seen.amountLamports, seen.refundable], ["awaiting_deposit", null, null, false], String(lamports));
+      assert.equal(world.transfer(id)!.received, null);
+      world.finish(id, "expired");
+      const expired = await operation(olaf, id, (candidate) => candidate.outcome === "expired");
+      assert.equal(expired.amountLamports, null);
+    };
+    await uncredited(MIN_DEPOSIT - 1);
+    await uncredited(MAX_DEPOSIT + 1);
+    await uncredited(2 * SOL, true);
+    assert.equal(world.balance(wallet), 0);
   });
 
   test("no secret reaches a list, the data file or the logs", async () => {
@@ -243,7 +276,7 @@ describe("private withdraw", () => {
   let carol: User;
   let wallet: string;
 
-  test("the user's wallet pays the exact amount to the deposit address, once", async () => {
+  test("the user's wallet pays the chosen amount to the deposit address, once; the request carries no amount", async () => {
     carol = await signIn("carol");
     wallet = (await carol.state()).account.walletAddress;
     world.setBalance(wallet, 5 * SOL);
@@ -256,6 +289,10 @@ describe("private withdraw", () => {
     const fake = world.transfer(id)!.transfer;
     assert.equal(fake.destination, OUTSIDE);
     assert.equal(fake.payoutWindow, "instant");
+    // The amount is the wallet payment the server builds, never a field of the transfer request.
+    const input = world.calls.findLast((call) => call.name === "create")!.input as Json;
+    assert.ok(!("amountLamports" in input), "createTransfer gets no amount");
+    assert.equal(first.body.operation.amountLamports, 2 * SOL);
     // Nothing leaves before the wallet signed: the server only built the transaction.
     assert.deepEqual([first.body.operation.payment, second.body.operation.signRequest], [{ state: "to_sign", signature: null }, first.body.operation.signRequest]);
     assert.equal(world.sends.filter((send) => send.from === wallet).length, 0);
@@ -267,6 +304,7 @@ describe("private withdraw", () => {
     const sends = world.sends.filter((send) => send.from === wallet);
     assert.deepEqual(sends.map(({ to, lamports, instructions }) => ({ to, lamports, instructions })), [{ to: fake.depositAddress, lamports: 2 * SOL, instructions: 1 }]);
     assert.equal(world.balance(wallet), 3 * SOL - FEE);
+    assert.equal((await operation(carol, id, (candidate) => candidate.receivedLamports !== null)).receivedLamports, 2 * SOL);
     assert.equal(world.calls.filter((call) => call.name === "create" && (call.input as Json).destination === OUTSIDE).length, 1);
     assert.match(first.body.recoveryCode ?? second.body.recoveryCode, /^[0-9a-f]{64}$/);
   });
@@ -286,9 +324,13 @@ describe("private withdraw", () => {
     assert.equal((await carol.call("POST", `/api/operations/${id}/refund`)).status, 409);
   });
 
-  test("refused before any transfer: bad address, own wallet, balance too low, dust left behind", async () => {
+  test("refused before any transfer: amount outside the range, bad address, own wallet, balance too low, dust left behind", async () => {
     const creates = world.calls.filter((call) => call.name === "create").length;
     const attempt = (patch: Json) => carol.call("POST", "/api/withdrawals", { amountSol: "2", destination: OUTSIDE, private: true, requestId: uuid(), ...patch });
+    for (const amountSol of ["1.49", "100.000000001", "2,5", "abc", "1e3", ""]) {
+      const reply = await attempt({ amountSol });
+      assert.deepEqual([reply.status, reply.body.error.message], [400, "Amount must be 1.5 to 100 SOL."], amountSol);
+    }
     assert.equal((await attempt({ destination: "not-an-address" })).body.error.message, "This is not a valid Solana address.");
     assert.equal((await attempt({ destination: wallet })).body.error.code, "own_wallet");
     assert.equal((await attempt({ amountSol: "50" })).body.error.code, "insufficient");
@@ -334,13 +376,13 @@ describe("several users", () => {
       const wallet = (await user.state()).account.walletAddress as string;
       world.setBalance(wallet, 10 * SOL);
       const before = world.calls.length;
-      const deposit = await user.call("POST", "/api/deposits", { amountSol: "2", requestId: uuid() });
+      const deposit = await user.call("POST", "/api/deposits", { requestId: uuid() });
       const withdraw = await user.call("POST", "/api/withdrawals", { amountSol: "2", destination: OUTSIDE, private: true, requestId: uuid() });
       assert.deepEqual([deposit.status, withdraw.status], [201, 201]);
       const again = await signIn(name); // a second sign-in of the same person
       world.finish(deposit.body.operation.id, "expired");
       await operation(again, deposit.body.operation.id, (candidate) => candidate.outcome === "expired");
-      const third = await again.call("POST", "/api/deposits", { amountSol: "2", requestId: uuid() });
+      const third = await again.call("POST", "/api/deposits", { requestId: uuid() });
       assert.equal(third.status, 201);
       world.finish(third.body.operation.id, "expired");
       return world.calls.slice(before).filter((call) => call.name === "create").map((call) => (call.input as Json).userId as string);
@@ -357,7 +399,7 @@ describe("several users", () => {
     const { accessToken } = privy.signIn("carol");
     const creates = world.calls.filter((call) => call.name === "create").length;
     for (const origin of [undefined, "https://evil.example"]) {
-      const reply = await request("POST", "/api/deposits", { authorization: `Bearer ${accessToken}`, ...(origin && { origin }) }, { amountSol: "2", requestId: uuid() });
+      const reply = await request("POST", "/api/deposits", { authorization: `Bearer ${accessToken}`, ...(origin && { origin }) }, { requestId: uuid() });
       assert.equal(reply.status, 403);
     }
     assert.equal(world.calls.filter((call) => call.name === "create").length, creates);
@@ -470,22 +512,28 @@ describe("restart and payments that do not land", () => {
     assert.equal(world.sends.filter((send) => send.from === wallet).length, 0);
   });
 
-  test("a transfer created right before a crash is adopted at the next start, unpaid", async () => {
+  test("a transfer created right before a crash is adopted at the next start, unpaid, with the amount the user chose", async () => {
     const mia = await signIn("mia");
     const wallet = (await mia.state()).account.walletAddress as string;
     world.setBalance(wallet, 10 * SOL);
-    const known = await mia.call("POST", "/api/deposits", { amountSol: "2", requestId: uuid() });
+    const known = await mia.call("POST", "/api/deposits", { requestId: uuid() });
     const accountId = (world.calls.findLast((call) => call.name === "create")!.input as Json).userId as string;
     world.finish(known.body.operation.id, "expired");
     await app.stop();
-    // The SDK accepted these, then the server died before writing them down.
-    const orphan = await world.transfers.create({ amountLamports: 2 * SOL, destination: OUTSIDE, userId: accountId, metadata: { ownerId: accountId, kind: "withdraw", requestId: uuid() } });
-    await world.transfers.create({ amountLamports: 2 * SOL, destination: OUTSIDE, userId: "x", metadata: { ownerId: "nobody", kind: "withdraw", requestId: uuid() } });
+    // The SDK accepted these, then the server died before writing them down. The chosen amount
+    // lives only in the local metadata: the request itself carries none.
+    const withdraw = (metadata: Record<string, string>) => world.transfers.create({ destination: OUTSIDE, userId: accountId, metadata: { ownerId: accountId, kind: "withdraw", requestId: uuid(), ...metadata } });
+    const orphan = await withdraw({ amountLamports: String(2 * SOL) });
+    const noAmount = await withdraw({});
+    await world.transfers.create({ destination: OUTSIDE, userId: "x", metadata: { ownerId: "nobody", kind: "withdraw", requestId: uuid() } });
     await boot();
     const adopted = await operation(mia, orphan.transferId, (candidate) => candidate !== undefined);
-    assert.equal(adopted.payment, null);
-    assert.equal(adopted.canPay, true);
-    assert.equal((await mia.state()).operations.length, 2);
+    assert.deepEqual([adopted.payment, adopted.canPay, adopted.amountLamports], [null, true, 2 * SOL]);
+    // Without its amount, it is never paid by guess.
+    const unknown = await operation(mia, noAmount.transferId, (candidate) => candidate !== undefined);
+    assert.deepEqual([unknown.canPay, unknown.amountLamports], [false, null]);
+    assert.equal((await mia.call("POST", `/api/operations/${noAmount.transferId}/pay`)).status, 409);
+    assert.equal((await mia.state()).operations.length, 3);
     assert.equal(world.sends.filter((send) => send.from === wallet).length, 0);
   });
 
@@ -506,9 +554,9 @@ describe("restart and payments that do not land", () => {
   test("a transfer whose status cannot be read is followed again", async () => {
     const gina = await signIn("gina");
     world.failNext = { wait: "offline" };
-    const created = await gina.call("POST", "/api/deposits", { amountSol: "1.5", requestId: uuid() });
+    const created = await gina.call("POST", "/api/deposits", { requestId: uuid() });
     const id = created.body.operation.id as string;
-    world.payFromOutside(created.body.operation.depositRequest.address, 1.5 * SOL);
+    world.payFromOutside(created.body.operation.depositRequest.address, MIN_DEPOSIT); // the range is inclusive
     await operation(gina, id, (candidate) => candidate.phase === "processing" && !candidate.notFollowed);
     world.finish(id, "expired");
     await operation(gina, id, (candidate) => candidate.outcome === "expired");
@@ -623,7 +671,7 @@ describe("errors and the Recovery Code", () => {
     const sentences = new Set<string>();
     for (const name of Object.keys(FAKE_ERRORS) as FakeErrorName[]) {
       world.failNext = { create: name };
-      const reply = await hank.call("POST", "/api/deposits", { amountSol: "2", requestId: uuid() });
+      const reply = await hank.call("POST", "/api/deposits", { requestId: uuid() });
       assert.ok(reply.status >= 400, name);
       assert.doesNotMatch(reply.body.error.message, RAW, name);
       sentences.add(reply.body.error.message);
@@ -635,7 +683,7 @@ describe("errors and the Recovery Code", () => {
 
   test("the Recovery Code alone refunds, from any account; a wrong one gets a sentence", async () => {
     const ivy = await signIn("ivy");
-    const created = await ivy.call("POST", "/api/deposits", { amountSol: "2", requestId: uuid() });
+    const created = await ivy.call("POST", "/api/deposits", { requestId: uuid() });
     world.payFromOutside(created.body.operation.depositRequest.address, 2 * SOL);
     await operation(ivy, created.body.operation.id, (candidate) => candidate.refundable);
     const stranger = await signIn("jack");

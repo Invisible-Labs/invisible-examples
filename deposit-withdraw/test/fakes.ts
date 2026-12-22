@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { AttestationError, CommandError, PolicyValidationError, TransportError } from "@invisible-labs/sdk";
-import type { Transfer, TransferRecord, TransferResult, TransferUpdate } from "@invisible-labs/sdk/transfer";
+import { MAX_ENTRY_AMOUNT_LAMPORTS, MIN_ENTRY_AMOUNT_LAMPORTS, type Transfer, type TransferRecord, type TransferResult, type TransferUpdate } from "@invisible-labs/sdk/transfer";
 import { generateKeyPairSigner, getAddressEncoder, getBase58Decoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import type { PrivateTransfers } from "../server/privateTransfers.ts";
 
@@ -23,7 +23,9 @@ const RECOVERY_CODE_PATTERN = /^[0-9a-f]{64}$/;
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const PREFLIGHT_FAILURE = -32002;
 /** What a fake payout keeps back, so "received" differs from "sent" as on Mainnet. */
-const FAKE_COST_LAMPORTS = 10_000_000;
+export const FAKE_COST_LAMPORTS = 10_000_000;
+/** Fake mode for people: what the imaginary outside wallet sends, any amount in the range. */
+const AUTO_DEPOSIT_LAMPORTS = 2_500_000_000;
 
 /** Real SDK errors, to exercise the error-to-sentence mapping. */
 export const FAKE_ERRORS = {
@@ -42,7 +44,8 @@ export type FakeErrorName = keyof typeof FAKE_ERRORS;
 export type Routes = Record<string, (body: Record<string, never>) => unknown>;
 const HTTP = { ok: 200, badRequest: 400, forbidden: 403 } as const;
 
-type FakeTransfer = { transfer: Transfer; userId: string; last: TransferUpdate | null; result: TransferResult | null; payer: string | null };
+/** `received`: the credited deposit, null until the first single in-range, in-time payment lands. */
+type FakeTransfer = { transfer: Transfer; userId: string; last: TransferUpdate | null; result: TransferResult | null; payer: string | null; received: number | null };
 export type ChainSend = { signature: string; from: string; to: string; lamports: number; instructions: number };
 type Saved = { transfers: FakeTransfer[]; balances: [string, number][]; signatures: [string, { err: unknown; confirmationStatus?: string }][]; sends: ChainSend[]; height: number; created: number };
 
@@ -109,10 +112,12 @@ export class FakeWorld {
       if (this.createDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.createDelayMs));
       this.throwScripted("create");
       const transferId = `fake-${++this.created}`;
+      // As the SDK: the request carries no amount, only the accepted range.
       const transfer: Transfer = {
         transferId,
         depositAddress: (await generateKeyPairSigner()).address,
-        amountLamports: input.amountLamports,
+        minDepositLamports: MIN_ENTRY_AMOUNT_LAMPORTS,
+        maxDepositLamports: MAX_ENTRY_AMOUNT_LAMPORTS,
         depositExpiresAtMs: Date.now() + this.depositWindowMs,
         destination: input.destination,
         payoutWindow: input.payoutWindow ?? "instant",
@@ -121,7 +126,7 @@ export class FakeWorld {
         metadata: input.metadata ?? {},
         createdAtMs: Date.now(),
       };
-      this.items.set(transferId, { transfer, userId: input.userId, last: null, result: null, payer: null });
+      this.items.set(transferId, { transfer, userId: input.userId, last: null, result: null, payer: null, received: null });
       this.save();
       if (this.auto) this.autoPayDeposit(transferId);
       return transfer;
@@ -176,7 +181,7 @@ export class FakeWorld {
     if (!item || item.result || !item.last?.refundable) throw FAKE_ERRORS.refundRefused();
     this.advance(item.transfer.transferId, { phase: "refunding", refundable: false });
     if (this.auto) setTimeout(() => this.finish(item.transfer.transferId, "refunded"), 4_000).unref();
-    return { transferId: item.transfer.transferId, amountLamports: item.transfer.amountLamports, tracked };
+    return { transferId: item.transfer.transferId, amountLamports: item.received ?? 0, tracked };
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -191,23 +196,31 @@ export class FakeWorld {
   advance(transferId: string, patch: Partial<TransferUpdate>): void {
     const item = this.items.get(transferId);
     if (!item || item.result) return;
-    item.last = { transferId, phase: "processing", refundable: false, paidLamports: 0, payoutDeadlineMs: null, ...item.last, ...patch };
+    item.last = { transferId, phase: "processing", refundable: false, receivedLamports: item.received ?? 0, paidLamports: 0, payoutDeadlineMs: null, ...item.last, ...patch };
     this.save();
     for (const waiter of this.waiters.get(transferId) ?? []) waiter.onUpdate(item.last);
   }
 
-  /** An outcome. `paid` credits the destination on the fake chain, `refunded` the wallet that paid. */
+  /**
+   * An outcome. `paid` credits the destination on the fake chain with the amount received minus a
+   * cost, `refunded` the wallet that paid. Both need a credited deposit, as on Mainnet.
+   */
   finish(transferId: string, outcome: TransferResult["outcome"]): void {
     const item = this.items.get(transferId);
     if (!item || item.result) return;
-    const { amountLamports, destination } = item.transfer;
+    const { destination } = item.transfer;
+    const received = item.received;
+    if ((outcome === "paid" || outcome === "refunded") && received === null) throw new Error(`fake: ${outcome} without a credited deposit`);
     let result: TransferResult;
     if (outcome === "paid") {
-      const paidLamports = amountLamports - FAKE_COST_LAMPORTS;
+      const paidLamports = received! - FAKE_COST_LAMPORTS;
       this.credit(destination, paidLamports);
-      result = { transferId, outcome, payouts: [{ signature: `fake-payout-${transferId}`, lamports: paidLamports }], paidLamports, feeLamports: 0 };
+      result = {
+        transferId, outcome, payouts: [{ signature: `fake-payout-${transferId}`, lamports: paidLamports }],
+        receivedLamports: received!, paidLamports, feeLamports: FAKE_COST_LAMPORTS,
+      };
     } else if (outcome === "refunded") {
-      const refundedLamports = amountLamports - FEE_LAMPORTS;
+      const refundedLamports = received! - FEE_LAMPORTS;
       if (item.payer) this.credit(item.payer, refundedLamports);
       result = { transferId, outcome, signature: null, refundedLamports };
     } else {
@@ -244,12 +257,19 @@ export class FakeWorld {
     this.balances.set(address, this.balance(address) + lamports);
   }
 
-  /** The coordinator sees an exact, in-time payment on a deposit address. */
+  /**
+   * The coordinator sees a payment on a deposit address. Only the first single payment inside the
+   * range, in time, is credited and fixes the amount. Another amount, a second payment, or a late
+   * one is not credited: the SOL stays on the address and nothing moves forward.
+   */
   private onTransfer(from: string, to: string, lamports: number): void {
     const item = [...this.items.values()].find((candidate) => candidate.transfer.depositAddress === to);
-    if (!item || item.result || item.last || lamports !== item.transfer.amountLamports || Date.now() > item.transfer.depositExpiresAtMs) return;
+    if (!item || item.result || item.received !== null || Date.now() > item.transfer.depositExpiresAtMs) return;
+    const { minDepositLamports, maxDepositLamports } = item.transfer;
+    if (lamports < minDepositLamports || lamports > maxDepositLamports) return;
+    item.received = lamports;
     item.payer = from;
-    this.advance(item.transfer.transferId, { phase: "processing", refundable: true });
+    this.advance(item.transfer.transferId, { phase: "processing", refundable: true, receivedLamports: lamports });
     if (!this.auto) return;
     const id = item.transfer.transferId;
     setTimeout(() => this.advance(id, { refundable: false, payoutDeadlineMs: Date.now() + 20_000 }), 12_000).unref();
@@ -263,7 +283,7 @@ export class FakeWorld {
       const item = this.items.get(transferId);
       // Only deposits: a private withdraw is paid by the user's wallet through the fake chain.
       if (item && !item.last && !this.sends.some((send) => send.to === item.transfer.depositAddress) && item.transfer.metadata.kind === "deposit") {
-        this.payFromOutside(item.transfer.depositAddress, item.transfer.amountLamports);
+        this.payFromOutside(item.transfer.depositAddress, AUTO_DEPOSIT_LAMPORTS);
       }
     }, 20_000).unref();
   }

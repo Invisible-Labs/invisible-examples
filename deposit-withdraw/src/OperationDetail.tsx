@@ -3,7 +3,7 @@
 // "Pay now" when none left, and "Cancel and refund" while the transfer is refundable.
 import { useState } from "react";
 import type { OperationView } from "../shared/api.ts";
-import { NOT_FOLLOWED_TEXT, operationTitle, outcomeText, PAYOUT_WINDOW_LABEL, progressText } from "./copy.ts";
+import { amountText, NOT_FOLLOWED_TEXT, operationTitle, outcomeText, PAYOUT_WINDOW_LABEL, progressText } from "./copy.ts";
 import { DepositRequest } from "./DepositRequest.tsx";
 import { sol } from "./money.ts";
 import { RecoveryCode } from "./RecoveryCode.tsx";
@@ -46,7 +46,7 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
     <article className="stack" data-operation-id={operation.id}>
       {payingDeposit ? (
         // While the deposit is awaited, the request says everything. The wallet address is not shown.
-        <DepositRequest amountLamports={operation.amountLamports} address={request.address} sendBeforeMs={sendBeforeMs} />
+        <DepositRequest address={request.address} minLamports={request.minLamports} maxLamports={request.maxLamports} sendBeforeMs={sendBeforeMs} />
       ) : (
         <Block>
           {done !== null && (
@@ -69,7 +69,7 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
       {recoveryCode && open && (
         <RecoveryCode
           transferId={operation.id} code={recoveryCode}
-          summary={`${operationTitle(operation).toLowerCase()} of ${sol(operation.amountLamports)}`}
+          summary={operation.amountLamports === null ? operationTitle(operation).toLowerCase() : `${operationTitle(operation).toLowerCase()} of ${sol(operation.amountLamports)}`}
           refundTo={operation.kind === "deposit" ? "the wallet you paid from" : "your wallet here"}
         />
       )}
@@ -78,7 +78,9 @@ export function OperationDetail({ operation, recoveryCode, readAtMs, busy, signi
         <Block>
           <dl className="details">
             <div><dt>Type</dt><dd>{operationTitle(operation)}</dd></div>
-            <div><dt>Amount</dt><dd>{sol(operation.amountLamports)}</dd></div>
+            {/* A private deposit: the amount received, once credited. A withdrawal: the amount chosen. */}
+            <div><dt>{operation.kind === "deposit" ? "Received" : "Amount"}</dt><dd>{amountText(operation)}</dd></div>
+            {operation.outcome === "paid" && <div><dt>Paid out</dt><dd>{sol(operation.paidLamports)}</dd></div>}
             {operation.destination && <div><dt>To</dt><dd className="mono" title={operation.destination}>{shortAddress(operation.destination)}</dd></div>}
             {operation.payoutWindow && <div><dt>Payout window</dt><dd>{PAYOUT_WINDOW_LABEL[operation.payoutWindow]}</dd></div>}
             {operation.payment?.signature && <div><dt>Payment</dt><dd><CopyButton text={operation.payment.signature} label="Copy signature" /></dd></div>}

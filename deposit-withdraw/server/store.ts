@@ -36,6 +36,9 @@ export type Payment = {
 /** What only a private operation has: the Invisible transfer behind it. */
 export type PrivateLeg = {
   depositAddress: string;
+  /** The accepted deposit range, inclusive, as the transfer returned it. */
+  minDepositLamports: number;
+  maxDepositLamports: number;
   depositExpiresAtMs: number;
   payoutWindow: PayoutWindow;
   last: TransferUpdate | null;
@@ -51,7 +54,11 @@ export type Operation = {
   /** Chosen by the page, one per click intent: a repeated request never creates a second operation. */
   requestId: string;
   kind: "deposit" | "withdraw";
-  amountLamports: number;
+  /**
+   * Withdrawals: the amount the user chose, paid from their wallet. Private deposits: null, the
+   * amount is whatever the user sends, known only once credited (`receivedLamports` of the transfer).
+   */
+  amountLamports: number | null;
   /** Where the SOL ends up: the user's wallet in the app (deposit) or the outside address (withdraw). */
   destination: string;
   createdAtMs: number;

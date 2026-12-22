@@ -1,7 +1,6 @@
 // "Your transfers": every deposit and withdrawal of this account, newest first.
 import type { OperationView } from "../shared/api.ts";
-import { operationTitle, statusBadge } from "./copy.ts";
-import { sol } from "./money.ts";
+import { amountText, operationTitle, statusBadge } from "./copy.ts";
 import { shortAddress } from "./ui.tsx";
 
 export function OperationList({ operations, onOpen }: { operations: OperationView[]; onOpen: (id: string) => void }) {
@@ -16,7 +15,7 @@ export function OperationList({ operations, onOpen }: { operations: OperationVie
               <span>
                 <strong>{operationTitle(operation)}</strong>
                 <span className="help">
-                  {sol(operation.amountLamports)}
+                  {amountText(operation)}
                   {operation.destination && <span className="mono"> to {shortAddress(operation.destination)}</span>}
                 </span>
               </span>

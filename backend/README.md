@@ -4,9 +4,11 @@ A small HTTP service for your own app or website: it opens a private transfer, r
 request and the Recovery Code, follows the transfer to its outcome in the background and can call
 your webhook. One file, `node:http` only: [`src/server.ts`](src/server.ts).
 
+> Uses `@invisible-labs/sdk` 0.4.0, pinned in `package.json`: open-amount deposits, the request carries no amount.
+
 **Live demo:** none on purpose (it holds an API key); run it locally in one minute (section 1).
 
-> **Real funds.** The service runs on Solana **Mainnet**: users send real SOL (1.5 SOL minimum).
+> **Real funds.** The service runs on Solana **Mainnet**: users send real SOL (one transfer of 1.5 to 100 SOL).
 
 ## 1. Quick test (local, no variable)
 
@@ -30,36 +32,43 @@ machine only: anyone who copies `data/` can read the Recovery Codes.
 Every route needs `Authorization: Bearer <API key>`. Errors return `{ "error": "<readable text>" }`.
 
 Open a transfer (`payoutWindow`: `instant` default, `1h`, `24h`, `7d`). `userId` is required: the
-stable id of the paying user in your app, exactly as stored, the same on every transfer of that user:
+stable id of the paying user in your app, exactly as stored, the same on every transfer of that user.
+The request carries no amount: an `amountSol` sent by an older client is ignored.
 
 ```sh
 curl -s localhost:3000/transfers -H "Authorization: Bearer $KEY" \
   -H 'content-type: application/json' \
-  -d '{"amountSol":"1.5","destination":"<Solana address>","payoutWindow":"instant","userId":"user-42"}'
+  -d '{"destination":"<Solana address>","payoutWindow":"instant","userId":"user-42"}'
 ```
 
 ```json
 {
   "transferId": "...",
   "depositAddress": "...",
-  "amountSol": "1.5",
-  "amountLamports": 1500000000,
+  "minDepositSol": "1.5",
+  "maxDepositSol": "100",
+  "minDepositLamports": 1500000000,
+  "maxDepositLamports": 100000000000,
   "depositExpiresAt": "2026-01-01T12:15:00.000Z",
   "payoutWindow": "instant",
   "recoveryCode": "..."
 }
 ```
 
-Show the user the deposit address, the **exact** amount and the deadline: any other amount, or a
-late deposit, is not credited. The user should send from a wallet they
-control, because a refund goes back to it.
+Show the user the deposit address, the range ("Send between 1.5 and 100 SOL") and the deadline, with
+this rule: one transfer, from a wallet you own; the first transfer in this range sets the amount,
+and another amount, a second transfer or a late one is not credited. A refund goes back to the
+sending wallet. Credit your user with `receivedSol` (below), the amount actually received, never
+an amount they typed in your app.
 
 The `recoveryCode` is returned **once**, here, and never logged: hand it to your user, and give
 your app a place to enter it. With it they can refund their deposit through `POST /refunds` (below)
 even if your app or this service lost the transfer, until the payout is locked.
 
 Status and last event (`state`: `awaiting_deposit`, `processing`, `refunding`, `paid`, `refunded`,
-`expired`, `failed`):
+`expired`, `failed`). Each transfer has the range fields above, `receivedSol` / `receivedLamports`
+(the credited deposit, `null` until a deposit is credited) and, once `paid`, `paidSol` (sent to the
+destination) and `feeSol` (both `null` otherwise):
 
 ```sh
 curl -s localhost:3000/transfers/<transferId> -H "Authorization: Bearer $KEY"
@@ -108,7 +117,8 @@ calls `POST /refunds`. Never send your users to another app for a refund.
   [Sync and reconnect](https://docs.invisible.exchange/docs/sdk/sync/).
 - **Background follow-up.** `waitForTransfer` follows each transfer; at startup the service lists
   the open ones and resumes them, so a crash or restart loses nothing.
-- **Webhook (optional).** When a transfer ends, the service `POST`s `{ owner, outcome, ... }` to
+- **Webhook (optional).** When a transfer ends, the service `POST`s `{ owner, outcome, ... }` (a
+  `paid` outcome adds `receivedSol`, `paidSol` and `feeSol`) to
   `WEBHOOK_URL`, with header `x-webhook-signature: sha256=<HMAC-SHA256 of the body>` when
   `WEBHOOK_SECRET` is set. Best effort: 3 attempts, no replay after a restart; `GET` stays the
   source of truth.
@@ -170,4 +180,7 @@ Other optional settings: `API_KEYS` (several named callers, replaces `API_KEY`),
   add the field (`openssl rand -base64 32`, or the derived value above). Do not delete `data/` while
   it holds open transfers.
 - **`userId` is now required** on `POST /transfers`: a request without it answers `400`.
+- **No amount on `POST /transfers`.** `amountSol` is ignored; the response and `GET` return
+  `minDepositSol` / `maxDepositSol` (and lamports) instead of `amountSol` / `amountLamports`, plus
+  `receivedSol` / `receivedLamports` once a deposit is credited. Credit that amount.
 - **`INVISIBLE_NETWORK` is no longer read**: the service always runs on Mainnet.

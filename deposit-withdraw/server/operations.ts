@@ -1,9 +1,10 @@
 // Deposits and withdrawals of one account, with or without the Private toggle.
 //
 //   Private deposit    the server opens an Invisible transfer to the user's embedded wallet; the
-//                      user pays its one-time deposit address from an outside wallet.
+//                      user pays its one-time deposit address from an outside wallet, any amount in
+//                      the accepted range. The request carries no amount: what arrives is credited.
 //   Private withdraw   the server opens a transfer to the outside address, then the user's embedded
-//                      wallet pays the deposit address: one payment, exact amount, once.
+//                      wallet pays the deposit address the amount the user chose: one payment, once.
 //   Toggle off         deposit: the user sends to their wallet address. Withdraw: one direct transfer.
 //
 // The user's wallet signs in the browser (the server holds no key), so a payment has two steps:
@@ -32,7 +33,7 @@ import type { AppState, Created, Limits, OperationView } from "../shared/api.ts"
 import { lamportsToSol } from "./money.ts";
 import type { PrivateTransfers } from "./privateTransfers.ts";
 import { RpcError, type SolanaRpc } from "./solanaRpc.ts";
-import type { Account, Operation, Payment, Store } from "./store.ts";
+import type { Account, Operation, Payment, PrivateLeg, Store } from "./store.ts";
 import { acceptSignature, BadSignedTransaction, buildTransfer } from "./walletPayment.ts";
 
 /** A private withdrawal is always paid instantly once matched: the app offers no payout window. */
@@ -44,7 +45,7 @@ const RENT_EXEMPT_MIN_LAMPORTS = 890_880;
 /** Blocks to wait after a blockhash expired before saying "never sent": covers an RPC node that is behind. */
 const EXPIRY_MARGIN_BLOCKS = 150;
 const FIRST_PHASE: TransferPhase = "awaiting_deposit";
-const METADATA = { owner: "ownerId", kind: "kind", request: "requestId" } as const;
+const METADATA = { owner: "ownerId", kind: "kind", request: "requestId", amount: "amountLamports" } as const;
 
 export type Timings = {
   /** Between two looks at a payment that has not landed yet. */
@@ -92,20 +93,21 @@ export class Operations {
   // Deposit
   // ---------------------------------------------------------------------------------------------
 
-  /** Private deposit: the payout goes to the user's embedded wallet, the user pays from outside. */
-  createPrivateDeposit(account: Account, input: { amountLamports: number; requestId: string }): Promise<Created> {
+  /**
+   * Private deposit: the payout goes to the user's embedded wallet, the user pays from outside.
+   * No amount is asked: the user sends any amount in the range, and the amount received is credited.
+   */
+  createPrivateDeposit(account: Account, input: { requestId: string }): Promise<Created> {
     return this.oneAtATime(account.id, async () => {
       const repeated = this.repeatedRequest(account, input.requestId);
       if (repeated) return repeated;
-      this.checkPrivateAmount(input.amountLamports);
       // Each open transfer holds a slot shared by every app: one unpaid deposit per account.
       if (this.ownOperations(account).some((operation) => this.depositRequest(operation) !== null)) throw refuse.depositOpen();
       const transfer = await this.openTransfer(account, input.requestId, "deposit", {
-        amountLamports: input.amountLamports,
         destination: account.walletAddress, // the user's Privy wallet: the address the normal deposit screen shows
         payoutWindow: "instant",
       });
-      const operation = this.record(account, input.requestId, "deposit", transfer);
+      const operation = this.record(account, input.requestId, "deposit", transfer, null);
       void this.watchDepositAddress(operation);
       return { operation: this.view(operation), recoveryCode: transfer.recoveryCode, notice: null };
     });
@@ -139,8 +141,10 @@ export class Operations {
         return { operation: this.view(operation), recoveryCode: null, notice: null };
       }
 
-      const transfer = await this.openTransfer(account, input.requestId, "withdraw", { amountLamports, destination, payoutWindow: input.payoutWindow });
-      const operation = this.record(account, input.requestId, "withdraw", transfer);
+      // The amount is the payment this server builds from the user's wallet below, never a field of
+      // the request: the transfer accepts any amount in its range and credits what arrives.
+      const transfer = await this.openTransfer(account, input.requestId, "withdraw", { destination, payoutWindow: input.payoutWindow }, amountLamports);
+      const operation = this.record(account, input.requestId, "withdraw", transfer, amountLamports);
       // The transfer exists whatever happens next. If the payment cannot be built now, nothing
       // was sent: the page says so and offers to pay while the window is open.
       const notice = await this.preparePayment(account, operation).then(() => null, (error: unknown) => this.sentence(error));
@@ -160,21 +164,21 @@ export class Operations {
       if (!operation) throw refuse.notFound();
       if (this.signable(operation)) return this.view(operation);
       if (!this.payable(operation)) throw refuse.notPayable();
-      await this.checkWalletCovers(account, operation.amountLamports);
+      await this.checkWalletCovers(account, operation.amountLamports!); // payable: a known amount
       await this.preparePayment(account, operation);
       return this.view(operation);
     });
   }
 
   /**
-   * Builds the payment of a private withdraw: one direct transfer of the exact amount from the
-   * user's wallet to the deposit address. Nothing is sent here. Called with the account's queue held.
+   * Builds the payment of a private withdraw: one direct transfer of the amount the user chose, from
+   * the user's wallet to the deposit address. Nothing is sent here. Called with the account's queue held.
    */
   private async preparePayment(account: Account, operation: Operation): Promise<void> {
     const leg = operation.transfer;
     if (!leg || !this.payable(operation)) return;
     await this.checkStillToPay(leg);
-    operation.payment = await this.buildPayment(account, leg.depositAddress, operation.amountLamports);
+    operation.payment = await this.buildPayment(account, leg.depositAddress, operation.amountLamports!); // payable: a known amount
     this.store.save(); // on disk before the page sees it
     void this.settle(operation);
   }
@@ -315,17 +319,20 @@ export class Operations {
   private view(operation: Operation): OperationView {
     const leg = operation.transfer;
     const result = leg?.result ?? null;
+    const received = receivedLamports(leg);
     return {
       id: operation.id,
       kind: operation.kind,
       private: leg !== null,
-      amountLamports: operation.amountLamports,
+      // A private deposit has no amount of its own: it is the amount received, once credited.
+      amountLamports: operation.amountLamports ?? received,
       destination: operation.kind === "withdraw" ? operation.destination : null,
       payoutWindow: leg?.payoutWindow ?? null,
       createdAtMs: operation.createdAtMs,
       depositRequest: this.depositRequest(operation),
       phase: leg ? (leg.last?.phase ?? FIRST_PHASE) : null,
       refundable: leg !== null && result === null && Boolean(leg.last?.refundable),
+      receivedLamports: received,
       paidLamports: result?.outcome === "paid" ? result.paidLamports : (leg?.last?.paidLamports ?? 0),
       payoutDeadlineMs: leg?.last?.payoutDeadlineMs ?? null,
       outcome: result?.outcome ?? null,
@@ -344,7 +351,7 @@ export class Operations {
     if (operation.kind !== "deposit" || !leg || leg.result || leg.paymentSeen) return null;
     if ((leg.last?.phase ?? FIRST_PHASE) !== FIRST_PHASE) return null;
     const remainingMs = depositWindowRemainingMs(leg.depositExpiresAtMs);
-    return remainingMs > 0 ? { address: leg.depositAddress, remainingMs } : null;
+    return remainingMs > 0 ? { address: leg.depositAddress, minLamports: leg.minDepositLamports, maxLamports: leg.maxDepositLamports, remainingMs } : null;
   }
 
   /** A private withdraw whose transfer still waits for its payment. */
@@ -353,10 +360,13 @@ export class Operations {
     return operation.kind === "withdraw" && leg !== null && !leg.result && (leg.last?.phase ?? FIRST_PHASE) === FIRST_PHASE;
   }
 
-  /** A private withdraw still waiting for its payment, with no payment that landed or may still land. */
+  /**
+   * A private withdraw still waiting for its payment, with no payment that landed or may still land.
+   * Its amount must be known: a transfer adopted after a crash without it is never paid by guess.
+   */
   private payable(operation: Operation): boolean {
     const state = operation.payment?.state;
-    return this.awaitsPayment(operation) && state !== "to_sign" && state !== "signed" && state !== "confirmed";
+    return this.awaitsPayment(operation) && operation.amountLamports !== null && state !== "to_sign" && state !== "signed" && state !== "confirmed";
   }
 
   /** A payment built by the server that the wallet can still sign. */
@@ -398,8 +408,9 @@ export class Operations {
       const known = this.store.data.operations.some((operation) => operation.id === transfer.transferId);
       if (known || !owner || (kind !== "deposit" && kind !== "withdraw")) continue;
       // Created, but the server stopped before recording it. Nothing was paid: no payment is ever
-      // signed before the operation is on disk.
-      const operation = this.record(owner, transfer.metadata[METADATA.request] ?? randomUUID(), kind, transfer, false);
+      // signed before the operation is on disk. A withdrawal gets back the amount the user chose.
+      const amountLamports = kind === "withdraw" ? storedAmount(transfer.metadata[METADATA.amount]) : null;
+      const operation = this.record(owner, transfer.metadata[METADATA.request] ?? randomUUID(), kind, transfer, amountLamports, false);
       operation.transfer!.last = last;
       this.store.save();
     }
@@ -489,7 +500,7 @@ export class Operations {
   private async checkWalletCovers(account: Account, amountLamports: number): Promise<void> {
     const inFlight = this.ownOperations(account)
       .filter((operation) => operation.payment?.state === "to_sign" || operation.payment?.state === "signed")
-      .reduce((sum, operation) => sum + operation.amountLamports + NETWORK_FEE_LAMPORTS, 0);
+      .reduce((sum, operation) => sum + (operation.amountLamports ?? 0) + NETWORK_FEE_LAMPORTS, 0);
     const left = (await this.read(() => this.rpc.getBalance(account.walletAddress))) - inFlight - amountLamports - NETWORK_FEE_LAMPORTS;
     if (left < 0) throw refuse.insufficient();
     if (left > 0 && left < RENT_EXEMPT_MIN_LAMPORTS) throw amountRefusal.keepRent(lamportsToSol(RENT_EXEMPT_MIN_LAMPORTS));
@@ -499,7 +510,10 @@ export class Operations {
     account: Account,
     requestId: string,
     kind: Operation["kind"],
-    input: { amountLamports: number; destination: string; payoutWindow: PayoutWindow },
+    // No amount: the request carries none. The SDK credits the one deposit it receives in range.
+    input: { destination: string; payoutWindow: PayoutWindow },
+    /** Withdrawals: the payment the user's wallet makes, kept locally to adopt the transfer after a crash. */
+    walletPaymentLamports: number | null = null,
   ): Promise<Transfer> {
     try {
       return await this.transfers.create({
@@ -508,7 +522,10 @@ export class Operations {
         // wallet address, never one id per wallet.
         userId: account.id,
         // Stays in the SDK's local record, never sent. Used to adopt the transfer after a crash.
-        metadata: { [METADATA.owner]: account.id, [METADATA.kind]: kind, [METADATA.request]: requestId },
+        metadata: {
+          [METADATA.owner]: account.id, [METADATA.kind]: kind, [METADATA.request]: requestId,
+          ...(walletPaymentLamports !== null && { [METADATA.amount]: String(walletPaymentLamports) }),
+        },
       });
     } catch (error) {
       console.error(`create ${kind}: refused (${errorLabel(error)})`);
@@ -516,12 +533,16 @@ export class Operations {
     }
   }
 
-  private record(account: Account, requestId: string, kind: Operation["kind"], transfer: Transfer | Omit<Transfer, "recoveryCode" | "statusSecret">, follow = true): Operation {
+  private record(
+    account: Account, requestId: string, kind: Operation["kind"], transfer: Transfer | Omit<Transfer, "recoveryCode" | "statusSecret">,
+    amountLamports: number | null, follow = true,
+  ): Operation {
     const operation: Operation = {
       id: transfer.transferId, ownerId: account.id, requestId, kind,
-      amountLamports: transfer.amountLamports, destination: transfer.destination, createdAtMs: transfer.createdAtMs,
+      amountLamports, destination: transfer.destination, createdAtMs: transfer.createdAtMs,
       transfer: {
         depositAddress: transfer.depositAddress, depositExpiresAtMs: transfer.depositExpiresAtMs,
+        minDepositLamports: transfer.minDepositLamports, maxDepositLamports: transfer.maxDepositLamports,
         payoutWindow: transfer.payoutWindow, last: null, result: null, paymentSeen: false,
       },
       payment: null,
@@ -559,4 +580,18 @@ export class Operations {
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms).unref());
   }
+}
+
+/** Gross lamports of the credited deposit, from the outcome or the last update. Null until credited. */
+function receivedLamports(leg: PrivateLeg | null): number | null {
+  if (!leg) return null;
+  if (leg.result?.outcome === "paid") return leg.result.receivedLamports;
+  const received = leg.last?.receivedLamports ?? 0;
+  return received > 0 ? received : null;
+}
+
+/** The wallet payment kept in the transfer's local metadata. Null when missing or not a lamport count. */
+function storedAmount(text: string | undefined): number | null {
+  const lamports = Number(text);
+  return text !== undefined && Number.isSafeInteger(lamports) && lamports > 0 ? lamports : null;
 }

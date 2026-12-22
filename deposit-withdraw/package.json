@@ -18,7 +18,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
-    "@invisible-labs/sdk": "0.3.0",
+    "@invisible-labs/sdk": "0.4.0",
     "@privy-io/node": "0.43.0",
     "@privy-io/react-auth": "3.53.1",
     "@solana-program/memo": "0.10.0",

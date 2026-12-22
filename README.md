@@ -5,12 +5,12 @@ Small, complete apps that send private SOL transfers with
 `/transfer` client (`connect`, `createTransfer`, `waitForTransfer`).
 
 > **Real funds.** The examples run on Solana **Mainnet**: every transfer moves real SOL
-> (1.5 SOL minimum).
+> (one transfer of 1.5 to 100 SOL).
 
 **Try it live:** two examples run as public demos:
 the web app at [invisible-examples-web-app.pages.dev](https://invisible-examples-web-app.pages.dev/),
 and the Telegram bot [@InvisibleDemoBot](https://t.me/InvisibleDemoBot) (open it in Telegram and send
-`/start`). Both move real SOL on Mainnet: 1.5 SOL minimum per transfer, and the payout is the deposit minus the liquidity
+`/start`). Both move real SOL on Mainnet: one transfer of 1.5 to 100 SOL, and the payout is the deposit minus the liquidity
 provider fee and the Solana network fees.
 
 | Example                         | What it shows                                                                                                   |
@@ -23,8 +23,9 @@ provider fee and the Solana network fees.
 ## Requirements
 
 - Node.js 22.21 or later (TypeScript runs directly, `--env-file-if-exists` is stable).
-- An `@invisible-labs/sdk` release that includes `@invisible-labs/sdk/transfer` (see its
-  changelog): `npm install @invisible-labs/sdk@latest`.
+- `@invisible-labs/sdk` 0.4.0, pinned exactly in each `package.json` (open-amount deposits: the
+  request carries no amount). To move to a newer release, run
+  `npm install --save-exact @invisible-labs/sdk@<version>` in the folder and rerun its checks.
 
 ## Deploy
 
@@ -46,8 +47,10 @@ Each example README has a **Deploy in 5 minutes** section:
 - Refunds stay inside each example: a refund action while the transfer is refundable, and a way to
   refund with the Recovery Code alone when the app has no data left.
 - No secret in the repository: `.env`, `data/`, `node_modules/` and `dist/` are ignored.
-- Amounts: 1.5 to 100 SOL. The user sends the exact amount before the deposit deadline; any other
-  amount, or a late deposit, is not credited.
+- Amounts: a request carries no amount. The user sends one transfer between 1.5 and 100 SOL
+  (inclusive) before the deposit deadline; the first valid transfer sets the amount. Another
+  amount, a second transfer or a late deposit is not credited. Each example credits and shows the
+  amount actually received (`receivedLamports`).
 - The Recovery Code of each transfer is shown to the user once and never logged.
 - Persistence is off by default in the SDK; each example turns it on (`clientPersistence: true`) to
   resume open transfers after a restart or reload.
