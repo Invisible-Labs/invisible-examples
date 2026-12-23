@@ -96,7 +96,8 @@ button:disabled { cursor: default; }
 .text-input:focus-visible { outline: none; }
 .text-input::placeholder { color: var(--text-muted); font-family: var(--font-sans); }
 .address, .recovery-code { word-break: break-all; user-select: all; color: var(--text); }
-.recovery-code { background: var(--card); border-radius: var(--radius-control); padding: var(--space-3); font-size: 13px; }
+/* A block, not inline code: padding and background then wrap the whole code, not each line. */
+.recovery-code { display: block; background: var(--block); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-2) var(--space-3); font-size: 13px; line-height: 1.45; }
 .address-check { color: var(--text-muted); font-size: 12px; }
 
 /* Small rounded buttons and labels. */
@@ -133,10 +134,11 @@ button.pill:hover { background: var(--line); }
 .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--control); border-top-color: var(--blacklight); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .more { color: var(--text-muted); font-size: 13px; }
-.more summary { cursor: pointer; width: fit-content; border-radius: var(--space-1); }
+.more summary { cursor: pointer; width: fit-content; border-radius: var(--space-1); padding: var(--space-1) var(--space-2); margin-inline: calc(-1 * var(--space-2)); }
 .more summary:hover { color: var(--text-secondary); }
-.more[open] { display: grid; gap: var(--space-2); }
-.more .details { padding-top: var(--space-1); }
+/* The content of an open <details> sits in its own box (::details-content): the grid goes there. */
+.more::details-content { display: grid; gap: var(--space-2); }
+.more[open] summary { margin-bottom: var(--space-2); }
 
 /* Status. */
 .outcome[data-outcome="paid"] { color: var(--text); }
@@ -228,7 +230,6 @@ button.pill:hover { background: var(--line); }
 .copy-action { display: flex; align-items: center; justify-content: center; }
 .tx-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
 .tx-links .icon { width: 13px; height: 13px; }
-.recovery .row { padding-top: var(--space-1); }
 
 @media (max-width: 420px) {
   body { padding: var(--space-2); }
